@@ -94,7 +94,10 @@ export default function NdviHealthSection({ farmId, farmName, farmLocation }: Nd
       let fieldId: string | undefined;
       try {
         const fieldsRes = await api.get('/fields');
-        fieldId = fieldsRes.data?.data?.[0]?.id || fieldsRes.data?.[0]?.id;
+        fieldId =
+          fieldsRes.data?.data?.fields?.[0]?.id ||
+          fieldsRes.data?.data?.[0]?.id ||
+          fieldsRes.data?.fields?.[0]?.id;
       } catch {
         fieldId = undefined;
       }
