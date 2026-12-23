@@ -26,6 +26,9 @@ export const supplyChainService = {
     metadata?: any;
     latitude?: number;
     longitude?: number;
+    imageUrl?: string | null;
+    price?: number;
+    quantity?: number;
   }) => {
     const response = await api.post('/api/supply-chain/add', eventData);
     return response.data;

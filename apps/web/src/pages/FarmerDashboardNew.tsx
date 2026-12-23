@@ -21,7 +21,26 @@ import PDFReportButton from '../components/PDFReportButton';
 import FarmerOnboardingWizard from '../components/FarmerOnboardingWizard';
 import NdviHealthSection from '../components/NdviHealthSection';
 import CropRecommendationCard from '../components/CropRecommendationCard';
+import CropCameraCapture from '../components/CropCameraCapture';
+import { getProductImageUrl } from '../utils/productImages';
 import { toast } from '../components/Toast';
+
+function getSuggestedPrice(type: string, name: string): number {
+  const n = (name || '').toLowerCase();
+  if (n.includes('apple')) return 120;
+  if (n.includes('mango')) return 150;
+  if (n.includes('banana')) return 55;
+  if (n.includes('tomato')) return 40;
+  if (n.includes('potato')) return 30;
+  if (n.includes('onion')) return 35;
+  if (n.includes('basmati') || n.includes('rice')) return 65;
+  if (n.includes('wheat')) return 45;
+  if (n.includes('corn') || n.includes('maize')) return 30;
+  if (type === 'RICE') return 65;
+  if (type === 'WHEAT') return 45;
+  if (type === 'CORN') return 30;
+  return 60;
+}
 
 const COLORS = ['#16a34a', '#f59e0b', '#3b82f6', '#ef4444', '#8b5cf6', '#06b6d4'];
 
@@ -47,7 +66,21 @@ export default function FarmerDashboard() {
     expectedHarvest: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
     area: 2,
     estimatedYield: 3800,
+    imageUrl: null as string | null,
   });
+
+  // Harvest & List for Sale Modal State (with live camera photo)
+  const [harvestModalCrop, setHarvestModalCrop] = useState<any | null>(null);
+  const [harvestForm, setHarvestForm] = useState({
+    price: 60,
+    quantity: 100,
+    imageUrl: null as string | null,
+  });
+
+  // Quick Camera Photo Update Modal State
+  const [photoModalCrop, setPhotoModalCrop] = useState<any | null>(null);
+  const [photoDraft, setPhotoDraft] = useState<string | null>(null);
+  const [savingPhoto, setSavingPhoto] = useState(false);
 
   // Yield prediction state
   const [predictingCropId, setPredictingCropId] = useState<string | null>(null);
@@ -214,6 +247,7 @@ export default function FarmerDashboard() {
         area: requestedArea,
         farmId: farm.id,
         estimatedYield: Number(newCropForm.estimatedYield),
+        imageUrl: newCropForm.imageUrl || undefined,
       });
 
       toast.success('🌱 New crop registered successfully!');
@@ -228,6 +262,7 @@ export default function FarmerDashboard() {
         expectedHarvest: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().split('T')[0],
         area: nextAvailable > 0 ? Math.min(1, nextAvailable) : 0,
         estimatedYield: 3800,
+        imageUrl: null,
       });
       loadDashboardData();
     } catch (err: any) {
@@ -290,22 +325,59 @@ export default function FarmerDashboard() {
     }
   };
 
-  const handleHarvestCrop = async (crop: any) => {
+  const openHarvestModal = (crop: any) => {
+    setHarvestModalCrop(crop);
+    setHarvestForm({
+      price: getSuggestedPrice(crop.type, crop.name),
+      quantity: Math.max(1, Math.round(crop.actualYield || crop.estimatedYield || 100)),
+      imageUrl: crop.imageUrl || null,
+    });
+  };
+
+  const handleConfirmHarvest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!harvestModalCrop) return;
+    const crop = harvestModalCrop;
     try {
       setHarvestingCropId(crop.id);
       await supplyChainService.addSupplyChainEvent({
         cropId: crop.id,
         eventType: 'HARVESTED',
         location: (farm?.location as any)?.address || 'Farm Field',
-        description: `Successfully harvested ${crop.name} batch. Transferred produce to consumer marketplace.`,
+        description: `Successfully harvested ${crop.name} batch. Listed live on Consumer Marketplace at ₹${harvestForm.price}/kg (${harvestForm.quantity} kg available).`,
+        price: Number(harvestForm.price),
+        quantity: Number(harvestForm.quantity),
+        imageUrl: harvestForm.imageUrl || undefined,
       });
-      toast.success(`🌾 ${crop.name} harvested! It is now active on the Consumer Marketplace.`);
+      toast.success(`🌾 ${crop.name} is now LIVE on the Consumer Marketplace at ₹${harvestForm.price}/kg!`);
+      setHarvestModalCrop(null);
       await loadDashboardData();
     } catch (err: any) {
       console.error('Failed to harvest crop:', err);
       toast.error(err.response?.data?.message || err.message || 'Failed to harvest crop.');
     } finally {
       setHarvestingCropId(null);
+    }
+  };
+
+  const openPhotoModal = (crop: any) => {
+    setPhotoModalCrop(crop);
+    setPhotoDraft(crop.imageUrl || null);
+  };
+
+  const handleSaveCropPhoto = async () => {
+    if (!photoModalCrop || !photoDraft) return;
+    try {
+      setSavingPhoto(true);
+      await cropService.updateCropPhoto(photoModalCrop.id, photoDraft);
+      toast.success(`📸 Live photo updated for ${photoModalCrop.name} & synced to Marketplace!`);
+      setPhotoModalCrop(null);
+      await loadDashboardData();
+    } catch (err: any) {
+      console.error('Failed to update crop photo:', err);
+      toast.error(err.response?.data?.message || err.message || 'Failed to save crop photo.');
+    } finally {
+      setSavingPhoto(false);
     }
   };
 
@@ -337,20 +409,50 @@ export default function FarmerDashboard() {
     return icons[type] || '🌱';
   };
 
+  // Format clean human-readable crop name for charts (never show "OTHER")
+  const getShortCropName = (crop: any): string => {
+    const raw = (crop.name || '').trim();
+    if (raw) {
+      const cleaned = raw
+        .replace(/^(organic|export|fresh|farm-fresh|sweet|golden|vine-ripened|crisp|himalayan|seasonal|premium)\s+/i, '')
+        .replace(/^(organic|export|fresh|farm-fresh|sweet|golden|vine-ripened|crisp|himalayan|seasonal|premium)\s+/i, '')
+        .trim();
+      const parts = cleaned.split(/\s+/);
+      // Use concise 1-2 word name (e.g. "Sharbati Wheat", "Basmati Rice", "Red Apple", "Tomato")
+      return parts.length >= 2 && cleaned.length <= 16 ? cleaned : parts[parts.length - 1];
+    }
+    const typeMap: Record<string, string> = {
+      WHEAT: 'Wheat',
+      RICE: 'Rice',
+      CORN: 'Maize',
+      SOYBEANS: 'Soybeans',
+      BARLEY: 'Barley',
+      OATS: 'Oats',
+      CANOLA: 'Canola',
+      SORGHUM: 'Sorghum',
+    };
+    return typeMap[crop.type] || 'Mixed Crop';
+  };
+
   // Chart data
   const yieldData = crops.map(crop => {
     const aiVal = cropPredictions[crop.id]?.predictedYield || crop.aiPredictedYieldKg || (crop.estimatedYield ? Math.round(crop.estimatedYield * 1.04) : 0);
     return {
-      name: crop.name ? crop.name.split(' ')[0] : crop.type,
+      name: getShortCropName(crop),
       estimated: crop.estimatedYield || 0,
       aiPredicted: aiVal,
     };
   });
 
-  const cropDistribution = crops.map(crop => ({
-    name: crop.type,
-    value: crop.area || 0,
-  }));
+  // Show top 5 crops by land area with real crop names (no "OTHER" slices)
+  const cropDistribution = crops
+    .map(crop => ({
+      name: getShortCropName(crop),
+      value: Number(crop.area) || 0,
+    }))
+    .filter(item => item.value > 0)
+    .sort((a, b) => b.value - a.value)
+    .slice(0, 5);
 
   const revenueData = [
     { month: 'Jan', revenue: 12000 },
@@ -611,24 +713,25 @@ export default function FarmerDashboard() {
                   <PieChart className="h-6 w-6 text-purple-600" />
                   Land Distribution (ha)
                 </h3>
-                <p className="text-xs text-gray-500 mb-4">Hectares allocated per crop type across your fields.</p>
-                <ResponsiveContainer width="100%" height={260}>
+                <p className="text-xs text-gray-500 mb-4">Top 5 crops allocated by cultivated hectares across your fields.</p>
+                <ResponsiveContainer width="100%" height={280}>
                   <RechartsPie>
                     <Pie
-                      data={cropDistribution.length > 0 ? cropDistribution : [{ name: 'Empty', value: 1 }]}
+                      data={cropDistribution.length > 0 ? cropDistribution : [{ name: 'No Crops', value: 1 }]}
                       cx="50%"
-                      cy="50%"
+                      cy="45%"
                       labelLine={false}
                       label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
-                      outerRadius={85}
+                      outerRadius={82}
                       fill="#8884d8"
                       dataKey="value"
                     >
-                      {cropDistribution.map((entry, index) => (
+                      {cropDistribution.map((_, index) => (
                         <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                       ))}
                     </Pie>
-                    <RechartsTooltip />
+                    <RechartsTooltip formatter={(value: any) => [`${Number(value).toFixed(1)} ha`, 'Area']} />
+                    <Legend wrapperStyle={{ fontSize: '12px' }} />
                   </RechartsPie>
                 </ResponsiveContainer>
               </motion.div>
@@ -730,12 +833,30 @@ export default function FarmerDashboard() {
                       className="bg-white rounded-3xl p-6 shadow-lg hover:shadow-xl transition-all border border-gray-100 flex flex-col justify-between"
                     >
                       <div>
-                        {/* Header */}
-                        <div className="flex justify-between items-start mb-3">
-                          <div className="text-4xl">{getCropTypeIcon(crop.type)}</div>
-                          <span className={`px-3 py-1 rounded-full text-xs font-semibold ${getGrowthStageColor(crop.growthStage)}`}>
+                        {/* Real Crop Photo Header (Farmer Camera Photo or Curated Produce Photo) */}
+                        <div className="relative h-44 -mx-6 -mt-6 mb-4 overflow-hidden rounded-t-3xl bg-gray-100 group">
+                          <img
+                            src={getProductImageUrl({ name: crop.name, cropType: crop.type, imageUrl: crop.imageUrl })}
+                            alt={crop.name}
+                            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/45 via-transparent to-transparent" />
+                          <span className={`absolute top-3 left-3 px-3 py-1 rounded-full text-[11px] font-bold shadow ${getGrowthStageColor(crop.growthStage)}`}>
                             {crop.growthStage.replace(/_/g, ' ')}
                           </span>
+                          {crop.imageUrl && crop.imageUrl.startsWith('data:image/') && (
+                            <span className="absolute bottom-3 left-3 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-600/95 text-white text-[10px] font-bold shadow">
+                              <Camera className="w-3 h-3" /> Live Farm Photo
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openPhotoModal(crop)}
+                            title="Capture or update crop photo"
+                            className="absolute top-3 right-3 p-2 rounded-full bg-white/90 hover:bg-white text-emerald-700 shadow-md transition flex items-center gap-1 text-[11px] font-semibold"
+                          >
+                            <Camera className="w-4 h-4" />
+                          </button>
                         </div>
 
                         <h3 className="text-lg font-bold text-gray-800 mb-1">{crop.name}</h3>
@@ -846,14 +967,17 @@ export default function FarmerDashboard() {
                       <div className="flex gap-2 pt-2">
                         {crop.growthStage !== 'HARVESTED' ? (
                           <button
-                            onClick={() => handleHarvestCrop(crop)}
+                            onClick={() => openHarvestModal(crop)}
                             disabled={harvestingCropId === crop.id}
                             className="flex-1 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white py-2.5 rounded-xl transition text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50"
                           >
                             {harvestingCropId === crop.id ? (
                               <Loader2 className="h-4 w-4 animate-spin" />
                             ) : (
-                              <span>🌾 Harvest Crop</span>
+                              <>
+                                <Camera className="h-3.5 w-3.5" />
+                                <span>Ready to Sell</span>
+                              </>
                             )}
                           </button>
                         ) : (
@@ -1006,7 +1130,7 @@ export default function FarmerDashboard() {
               initial={{ scale: 0.9, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.9, opacity: 0 }}
-              className="bg-white rounded-3xl p-6 sm:p-8 max-w-lg w-full shadow-2xl border border-gray-100"
+              className="bg-white rounded-3xl p-6 sm:p-8 max-w-lg w-full shadow-2xl border border-gray-100 max-h-[90vh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex justify-between items-center mb-4">
@@ -1183,6 +1307,14 @@ export default function FarmerDashboard() {
                   </div>
                 </div>
 
+                {/* Live Camera / Photo Capture */}
+                <CropCameraCapture
+                  value={newCropForm.imageUrl}
+                  onChange={(url) => setNewCropForm({ ...newCropForm, imageUrl: url })}
+                  label="Crop Photo (Click with Camera or Upload)"
+                  helperText="Optional now — snap a real photo of your field or harvest so consumers can inspect it."
+                />
+
                 <div className="flex gap-3 pt-3">
                   <button
                     type="button"
@@ -1308,6 +1440,167 @@ export default function FarmerDashboard() {
                   className="flex-1 bg-green-600 text-white py-3 rounded-xl font-semibold hover:bg-green-700 transition-colors"
                 >
                   View Trace
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Harvest & List Live on Marketplace Modal (with Camera Capture) */}
+      <AnimatePresence>
+        {harvestModalCrop && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            onClick={() => setHarvestModalCrop(null)}
+          >
+            <motion.div
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+              className="bg-white rounded-3xl p-6 sm:p-7 max-w-md w-full shadow-2xl border border-gray-100 max-h-[90vh] overflow-y-auto"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex justify-between items-start mb-4">
+                <div>
+                  <h3 className="text-xl font-bold text-gray-900">Ready to Sell — List Live</h3>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    {harvestModalCrop.name} will appear instantly in the Consumer Marketplace
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHarvestModalCrop(null)}
+                  className="p-1 text-gray-400 hover:text-gray-600 rounded-lg"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form onSubmit={handleConfirmHarvest} className="space-y-4">
+                <CropCameraCapture
+                  value={harvestForm.imageUrl}
+                  onChange={(url) => setHarvestForm({ ...harvestForm, imageUrl: url })}
+                  label="Click Real Harvest Photo"
+                  helperText="Consumers will see this exact photo so they can inspect your crop before ordering."
+                />
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Price per kg (₹)</label>
+                    <input
+                      type="number"
+                      required
+                      min="1"
+                      step="0.5"
+                      value={harvestForm.price}
+                      onChange={(e) => setHarvestForm({ ...harvestForm, price: parseFloat(e.target.value) || 0 })}
+                      className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm font-bold text-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">Quantity Ready (kg)</label>
+                    <input
+                      type="number"
+                      required
+                      min="1"
+                      step="1"
+                      value={harvestForm.quantity}
+                      onChange={(e) => setHarvestForm({ ...harvestForm, quantity: parseFloat(e.target.value) || 0 })}
+                      className="w-full px-3.5 py-2.5 bg-gray-50 border border-gray-200 rounded-xl text-sm font-bold text-gray-800 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
+                  Consumer price shown: <strong>₹{(Number(harvestForm.price || 0) * 1.05).toFixed(2)} / kg</strong> (includes 5% platform/distributor fee).
+                </div>
+
+                <div className="flex gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setHarvestModalCrop(null)}
+                    className="flex-1 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl font-semibold text-sm transition"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={harvestingCropId === harvestModalCrop.id || harvestForm.price <= 0 || harvestForm.quantity <= 0}
+                    className="flex-1 py-2.5 bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 text-white rounded-xl font-bold text-sm shadow-md transition flex items-center justify-center gap-2 disabled:opacity-50"
+                  >
+                    {harvestingCropId === harvestModalCrop.id ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Publishing...</span>
+                      </>
+                    ) : (
+                      <span>Publish Live</span>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Quick Update Crop Camera Photo Modal */}
+      <AnimatePresence>
+        {photoModalCrop && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            onClick={() => setPhotoModalCrop(null)}
+          >
+            <motion.div
+              initial={{ scale: 0.9, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.9, opacity: 0 }}
+              className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl border border-gray-100"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex justify-between items-start mb-4">
+                <div>
+                  <h3 className="text-lg font-bold text-gray-900">Update Crop Photo</h3>
+                  <p className="text-xs text-gray-500">{photoModalCrop.name} — syncs live to Marketplace</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPhotoModalCrop(null)}
+                  className="p-1 text-gray-400 hover:text-gray-600 rounded-lg"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <CropCameraCapture
+                value={photoDraft}
+                onChange={setPhotoDraft}
+                label="Camera or Upload"
+              />
+
+              <div className="flex gap-3 mt-4">
+                <button
+                  type="button"
+                  onClick={() => setPhotoModalCrop(null)}
+                  className="flex-1 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl font-semibold text-sm transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!photoDraft || savingPhoto}
+                  onClick={handleSaveCropPhoto}
+                  className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-sm shadow transition flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  {savingPhoto ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
+                  <span>{savingPhoto ? 'Syncing...' : 'Save & Sync Live'}</span>
                 </button>
               </div>
             </motion.div>

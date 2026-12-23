@@ -56,8 +56,32 @@ export function getEmojiForCrop(cropType: string, name?: string): string {
   return emojis[cropType] || '🥬';
 }
 
-// Ensure an active Product listing exists for any harvested crop
-export async function ensureProductForHarvestedCrop(cropId: string) {
+// Validate incoming crop/product image URLs (supports compressed camera data URLs, local paths, or https)
+export function sanitizeImageUrl(raw: unknown): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === '') return null;
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length > 3_000_000) return undefined;
+  if (
+    trimmed.startsWith('data:image/jpeg;base64,') ||
+    trimmed.startsWith('data:image/jpg;base64,') ||
+    trimmed.startsWith('data:image/png;base64,') ||
+    trimmed.startsWith('data:image/webp;base64,') ||
+    trimmed.startsWith('/images/') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://')
+  ) {
+    return trimmed;
+  }
+  return undefined;
+}
+
+// Ensure an active Product listing exists for any harvested crop (and keep photo/price/qty in sync)
+export async function ensureProductForHarvestedCrop(
+  cropId: string,
+  overrides?: { price?: number; quantity?: number; imageUrl?: string | null; name?: string }
+) {
   try {
     const crop = await prisma.crop.findUnique({
       where: { id: cropId },
@@ -74,17 +98,48 @@ export async function ensureProductForHarvestedCrop(cropId: string) {
     });
 
     if (!crop || crop.growthStage !== 'HARVESTED') return null;
+
+    const cleanOverrideImage = sanitizeImageUrl(overrides?.imageUrl);
+    const resolvedImageUrl =
+      cleanOverrideImage !== undefined ? cleanOverrideImage : (crop.imageUrl || null);
+
     if (crop.products && crop.products.length > 0) {
-      return crop.products[0];
+      const existing = crop.products[0];
+      const patch: any = {};
+      if (overrides?.price && Number(overrides.price) > 0) {
+        patch.price = Number(overrides.price);
+      }
+      if (overrides?.quantity && Number(overrides.quantity) > 0) {
+        patch.quantity = Number(overrides.quantity);
+      }
+      if (overrides?.name && overrides.name.trim()) {
+        patch.name = overrides.name.trim();
+      }
+      if (resolvedImageUrl && resolvedImageUrl !== existing.imageUrl) {
+        patch.imageUrl = resolvedImageUrl;
+      }
+      if (Object.keys(patch).length > 0) {
+        return await prisma.product.update({
+          where: { id: existing.id },
+          data: patch,
+        });
+      }
+      return existing;
     }
 
-    const defaultPrice = getDefaultCropPrice(crop.type, crop.name);
-    const quantity = crop.actualYield || crop.estimatedYield || 100;
+    const defaultPrice =
+      overrides?.price && Number(overrides.price) > 0
+        ? Number(overrides.price)
+        : getDefaultCropPrice(crop.type, crop.name);
+    const quantity =
+      overrides?.quantity && Number(overrides.quantity) > 0
+        ? Number(overrides.quantity)
+        : (crop.actualYield || crop.estimatedYield || 100);
     const sku = `PROD-${crop.id.slice(-6).toUpperCase()}-${Date.now().toString(36).slice(-4)}`;
 
     const product = await prisma.product.create({
       data: {
-        name: crop.name,
+        name: overrides?.name?.trim() || crop.name,
         sku,
         cropId: crop.id,
         quantity: Number(quantity) || 100,
@@ -93,6 +148,7 @@ export async function ensureProductForHarvestedCrop(cropId: string) {
         packagingDate: new Date(),
         batchNumber: crop.qrCode || `BATCH-${crop.id.slice(0, 8).toUpperCase()}`,
         storageLocation: (crop.farm?.location as any)?.address || 'Farm Warehouse',
+        imageUrl: resolvedImageUrl,
         status: 'ACTIVE',
       }
     });
@@ -149,6 +205,7 @@ export const getAllProducts = async (req: AuthRequest, res: Response) => {
     const formattedProducts = products.map(product => {
       const farmerFirstName = product.crop?.farm?.user?.firstName || 'Local';
       const farmerLastName = product.crop?.farm?.user?.lastName || 'Farmer';
+      const resolvedImageUrl = product.imageUrl || product.crop?.imageUrl || null;
       return {
         id: product.id,
         cropId: product.cropId,
@@ -158,11 +215,13 @@ export const getAllProducts = async (req: AuthRequest, res: Response) => {
         unit: `1 kg`,
         availableQuantity: product.quantity,
         rating: product.rating,
-        image: getEmojiForCrop(product.crop?.type || 'OTHER', product.name),
+        image: resolvedImageUrl || getEmojiForCrop(product.crop?.type || 'OTHER', product.name),
+        imageUrl: resolvedImageUrl,
         certified: product.crop?.farm?.certification ? true : false,
         location: product.storageLocation || 'Available now',
         cropType: product.crop?.type || 'OTHER',
         batchNumber: product.batchNumber,
+        updatedAt: product.updatedAt,
       };
     });
 
@@ -179,7 +238,8 @@ export const getAllProducts = async (req: AuthRequest, res: Response) => {
 // Create a new product (from harvested crop)
 export const createProduct = async (req: AuthRequest, res: Response) => {
   try {
-    const { name, cropId, quantity, batchNumber, expiryDate, storageLocation, price } = req.body;
+    const { name, cropId, quantity, batchNumber, expiryDate, storageLocation, price, imageUrl } = req.body;
+    const cleanImageUrl = sanitizeImageUrl(imageUrl);
 
     // Verify crop belongs to user
     const crop = await prisma.crop.findUnique({
@@ -221,6 +281,7 @@ export const createProduct = async (req: AuthRequest, res: Response) => {
         expiryDate: expiryDate ? new Date(expiryDate) : null,
         batchNumber,
         storageLocation,
+        imageUrl: cleanImageUrl ?? crop.imageUrl ?? null,
         status: 'ACTIVE',
         // Store QR code in metadata (you can add this field to schema if needed)
       },

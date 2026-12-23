@@ -1,10 +1,16 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ShoppingCart, Leaf, Star, Truck, CheckCircle, Search, Filter, IndianRupee, Eye, X, Store, MessageCircle, Shield, Camera, LogOut, Package } from 'lucide-react';
+import { ShoppingCart, Leaf, Star, Truck, CheckCircle, Search, Filter, IndianRupee, Eye, X, Store, MessageCircle, Shield, Camera, LogOut, Package, RefreshCw } from 'lucide-react';
 import MacDock, { DockItem } from '../components/ui/MacDock';
 import Card from '../components/Card';
 import { productService, orderService } from '../services';
+import {
+  getProductCategory,
+  getProductImageUrl,
+  CATEGORY_IMAGES,
+  getCategoryLabel,
+} from '../utils/productImages';
 
 interface Product {
   id: string;
@@ -14,67 +20,13 @@ interface Product {
   unit: string;
   rating: number;
   image: string;
+  imageUrl?: string | null;
   certified: boolean;
   location: string;
   cropType?: string;
   batchNumber?: string;
   availableQuantity?: number;
-}
-
-function getProductCategory(product: { cropType?: string; name?: string }): string {
-  const type = (product.cropType || '').toUpperCase().trim();
-  const name = (product.name || '').toLowerCase().trim();
-
-  // 1. Grains & Cereals
-  if (
-    ['WHEAT', 'RICE', 'BARLEY', 'OATS', 'CORN', 'SORGHUM'].includes(type) ||
-    name.includes('wheat') || name.includes('rice') || name.includes('paddy') ||
-    name.includes('corn') || name.includes('maize') || name.includes('barley') ||
-    name.includes('oat') || name.includes('sorghum') || name.includes('millet')
-  ) {
-    return 'GRAINS';
-  }
-
-  // 2. Vegetables
-  if (
-    name.includes('tomato') || name.includes('potato') || name.includes('onion') ||
-    name.includes('spinach') || name.includes('cabbage') || name.includes('carrot') ||
-    name.includes('vegetable') || name.includes('cucumber') || name.includes('lettuce')
-  ) {
-    return 'VEGETABLES';
-  }
-
-  // 3. Fruits
-  if (
-    name.includes('apple') || name.includes('mango') || name.includes('banana') ||
-    name.includes('orange') || name.includes('grape') || name.includes('fruit') ||
-    name.includes('papaya') || name.includes('guava') || name.includes('lemon')
-  ) {
-    return 'FRUITS';
-  }
-
-  // 4. Spices & Oilseeds
-  if (
-    type === 'CANOLA' || type === 'SOYBEANS' ||
-    name.includes('canola') || name.includes('mustard') || name.includes('soy') ||
-    name.includes('chili') || name.includes('pepper') || name.includes('turmeric') ||
-    name.includes('cumin') || name.includes('coriander') || name.includes('cardamom') ||
-    name.includes('spice')
-  ) {
-    return 'SPICES';
-  }
-
-  // 5. Dairy & Honey
-  if (
-    name.includes('milk') || name.includes('honey') || name.includes('ghee') ||
-    name.includes('butter') || name.includes('paneer') || name.includes('cheese') ||
-    name.includes('dairy')
-  ) {
-    return 'DAIRY';
-  }
-
-  if (type === 'OTHER') return 'VEGETABLES';
-  return 'GRAINS';
+  updatedAt?: string;
 }
 
 export default function Marketplace() {
@@ -100,38 +52,61 @@ export default function Marketplace() {
   const [showMyOrdersModal, setShowMyOrdersModal] = useState(false);
   const [myOrders, setMyOrders] = useState<any[]>([]);
 
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
   useEffect(() => {
     loadProducts();
+    // Auto-sync marketplace every 10s so new farmer harvests & camera photos appear live
+    const interval = setInterval(() => {
+      loadProducts(true);
+    }, 10000);
+    const onFocus = () => loadProducts(true);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') loadProducts(true);
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
-  const loadProducts = async () => {
+  const loadProducts = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
+      else setIsRefreshing(true);
       const response = await productService.getAllProducts();
       if (response.success && response.data) {
         setProducts(response.data);
-      } else {
+        setLastSyncedAt(new Date());
+      } else if (!silent) {
         showToast('Failed to load products. Please try again.', 'error');
         setProducts([]);
       }
     } catch (error) {
-      console.error('Failed to load products:', error);
-      showToast('Error connecting to server. Products unavailable.', 'error');
-      setProducts([]);
+      if (!silent) {
+        console.error('Failed to load products:', error);
+        showToast('Error connecting to server. Products unavailable.', 'error');
+        setProducts([]);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
+      setIsRefreshing(false);
     }
   };
 
 
 
   const categories = [
-    { id: 'ALL', name: 'All Products', icon: '🛒' },
-    { id: 'GRAINS', name: 'Grains & Cereals', icon: '🌾' },
-    { id: 'VEGETABLES', name: 'Vegetables', icon: '🥬' },
-    { id: 'FRUITS', name: 'Fruits', icon: '🍎' },
-    { id: 'SPICES', name: 'Spices', icon: '🌶️' },
-    { id: 'DAIRY', name: 'Dairy & Honey', icon: '🍯' },
+    { id: 'ALL', name: 'All Products', image: CATEGORY_IMAGES.ALL },
+    { id: 'GRAINS', name: 'Grains & Cereals', image: CATEGORY_IMAGES.GRAINS },
+    { id: 'VEGETABLES', name: 'Vegetables', image: CATEGORY_IMAGES.VEGETABLES },
+    { id: 'FRUITS', name: 'Fruits', image: CATEGORY_IMAGES.FRUITS },
+    { id: 'SPICES', name: 'Spices', image: CATEGORY_IMAGES.SPICES },
+    { id: 'DAIRY', name: 'Dairy & Honey', image: CATEGORY_IMAGES.DAIRY },
   ];
 
   const [toast, setToast] = useState<{msg: string; type: 'success'|'error'} | null>(null);
@@ -377,13 +352,17 @@ export default function Marketplace() {
               <button
                 key={category.id}
                 onClick={() => setSelectedCategory(category.id)}
-                className={`flex items-center space-x-2 px-6 py-3 rounded-full whitespace-nowrap transition-all ${
+                className={`flex items-center space-x-2.5 pl-2 pr-5 py-2 rounded-full whitespace-nowrap transition-all border ${
                   selectedCategory === category.id
-                    ? 'bg-primary text-white shadow-md'
-                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                    ? 'bg-primary text-white shadow-md border-primary'
+                    : 'bg-gray-50 text-gray-700 hover:bg-gray-100 border-gray-200'
                 }`}
               >
-                <span className="text-xl">{category.icon}</span>
+                <img
+                  src={category.image}
+                  alt={category.name}
+                  className="w-8 h-8 rounded-full object-cover ring-2 ring-white/80"
+                />
                 <span className="font-medium">{category.name}</span>
               </button>
             ))}
@@ -394,11 +373,29 @@ export default function Marketplace() {
       {/* Products Grid */}
       <section className="py-12">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center mb-8">
-            <h2 className="text-3xl font-bold text-accent">
-              Featured Products ({filteredProducts.length})
-            </h2>
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-8">
+            <div>
+              <h2 className="text-3xl font-bold text-accent flex items-center gap-3 flex-wrap">
+                <span>Featured Products ({filteredProducts.length})</span>
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  Live Sync
+                </span>
+              </h2>
+              {lastSyncedAt && (
+                <p className="text-xs text-gray-500 mt-1">
+                  Auto-updates when farmers publish new harvests • Last synced {lastSyncedAt.toLocaleTimeString()}
+                </p>
+              )}
+            </div>
             <div className="flex gap-2">
+              <button
+                onClick={() => loadProducts(true)}
+                className="flex items-center space-x-1.5 bg-white border border-gray-200 text-gray-700 px-4 py-2 rounded-lg hover:bg-gray-50 text-sm font-medium"
+              >
+                <RefreshCw className={`h-4 w-4 ${isRefreshing ? 'animate-spin text-emerald-600' : ''}`} />
+                <span>Refresh</span>
+              </button>
               <button 
                 onClick={handleTrackOrder}
                 className="flex items-center space-x-2 bg-green-100 text-green-700 px-4 py-2 rounded-lg hover:bg-green-200"
@@ -425,18 +422,40 @@ export default function Marketplace() {
                 animate={{ opacity: 1, scale: 1 }}
                 transition={{ delay: index * 0.05 }}
               >
-                <Card gradient className="hover:shadow-2xl transition-all duration-300 transform hover:-translate-y-1">
+                <Card gradient className="overflow-hidden hover:shadow-2xl transition-all duration-300 transform hover:-translate-y-1 group">
+                  {/* Product Photo & Badges */}
+                  <div className="relative h-52 w-full overflow-hidden bg-gray-100">
+                    <img
+                      src={getProductImageUrl(product)}
+                      alt={product.name}
+                      loading="lazy"
+                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        const fallback = CATEGORY_IMAGES[getProductCategory(product)] || CATEGORY_IMAGES.GRAINS;
+                        if (img.src !== window.location.origin + fallback) {
+                          img.src = fallback;
+                        }
+                      }}
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent" />
+                    <span className="absolute bottom-3 left-3 bg-white/90 backdrop-blur-sm text-gray-800 px-2.5 py-1 rounded-full text-xs font-semibold shadow-sm">
+                      {getCategoryLabel(getProductCategory(product))}
+                    </span>
+                    {(product.imageUrl || product.image || '').startsWith('data:image/') && (
+                      <span className="absolute top-3 left-3 bg-emerald-700/95 backdrop-blur-sm text-white px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 shadow-md">
+                        <Camera className="h-3 w-3" />
+                        <span>Live Farm Photo</span>
+                      </span>
+                    )}
+                    {product.certified && (
+                      <div className="absolute top-3 right-3 bg-green-600/95 backdrop-blur-sm text-white px-3 py-1 rounded-full text-xs font-semibold flex items-center space-x-1 shadow-md">
+                        <CheckCircle className="h-3.5 w-3.5" />
+                        <span>Organic Certified</span>
+                      </div>
+                    )}
+                  </div>
                   <div className="p-6">
-                    {/* Product Image & Badge */}
-                    <div className="relative mb-4">
-                      <div className="text-8xl text-center">{product.image}</div>
-                      {product.certified && (
-                        <div className="absolute top-2 right-2 bg-green-500 text-white px-3 py-1 rounded-full text-xs font-semibold flex items-center space-x-1">
-                          <CheckCircle className="h-3 w-3" />
-                          <span>Organic Certified</span>
-                        </div>
-                      )}
-                    </div>
 
                     {/* Product Info */}
                     <h3 className="text-xl font-bold text-gray-900 mb-2">
@@ -545,8 +564,14 @@ export default function Marketplace() {
             </div>
             
             <div className="space-y-4">
-              <div className="bg-gray-50 p-4 rounded-lg">
-                <div className="text-4xl text-center mb-2">{selectedProduct.image}</div>
+              <div className="bg-gray-50 p-4 rounded-xl">
+                <div className="w-full h-40 rounded-lg overflow-hidden mb-3 bg-gray-200">
+                  <img
+                    src={getProductImageUrl(selectedProduct)}
+                    alt={selectedProduct.name}
+                    className="w-full h-full object-cover"
+                  />
+                </div>
                 <h4 className="font-bold text-lg text-gray-900 text-center">{selectedProduct.name}</h4>
                 <p className="text-sm text-gray-600 text-center">{selectedProduct.farmName}</p>
               </div>
@@ -668,7 +693,11 @@ export default function Marketplace() {
                       {order.items.map((item: any, i: number) => (
                         <div key={i} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-white rounded-lg border border-gray-100">
                           <div className="flex items-center gap-4">
-                            <div className="text-4xl bg-gray-50 p-2 rounded-lg">{item.image}</div>
+                            <img
+                              src={getProductImageUrl({ name: item.name, cropType: item.cropType, image: item.image, imageUrl: item.imageUrl })}
+                              alt={item.name}
+                              className="w-16 h-16 rounded-lg object-cover bg-gray-100 flex-shrink-0"
+                            />
                             <div>
                               <p className="font-bold text-gray-900">{item.name}</p>
                               <p className="text-sm text-gray-600">{item.farmName} • {item.quantity} kg</p>
@@ -738,7 +767,11 @@ export default function Marketplace() {
                   <div className="space-y-6">
                     {cart.map(item => (
                       <div key={item.id} className="flex items-center gap-4 border border-gray-100 p-4 rounded-xl shadow-sm">
-                        <div className="text-4xl bg-gray-50 p-2 rounded-lg">{item.image}</div>
+                        <img
+                          src={getProductImageUrl(item)}
+                          alt={item.name}
+                          className="w-16 h-16 rounded-lg object-cover bg-gray-100 flex-shrink-0"
+                        />
                         <div className="flex-1">
                           <h4 className="font-bold text-gray-900">{item.name}</h4>
                           <p className="text-sm text-gray-500">₹{item.price} / kg</p>

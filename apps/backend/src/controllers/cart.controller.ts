@@ -78,7 +78,9 @@ export const getMyCart = async (req: AuthRequest, res: Response) => {
       name: item.product.name,
       price: item.product.price,
       quantity: item.quantity,
-      image: getEmojiForCrop(item.product.crop.type),
+      image: item.product.imageUrl || item.product.crop.imageUrl || getEmojiForCrop(item.product.crop.type),
+      imageUrl: item.product.imageUrl || item.product.crop.imageUrl || null,
+      cropType: item.product.crop.type,
       farmName: `${item.product.crop.farm.user.firstName} ${item.product.crop.farm.user.lastName}'s Farm`,
       unit: `${item.product.quantity}kg`,
     }));

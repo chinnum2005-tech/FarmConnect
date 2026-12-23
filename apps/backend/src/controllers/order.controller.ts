@@ -283,7 +283,9 @@ export const getMyOrders = async (req: AuthRequest, res: Response) => {
         quantity: item.quantity,
         price: item.price,
         farmName: item.product?.crop?.farm?.user ? `${item.product.crop.farm.user.firstName} ${item.product.crop.farm.user.lastName}'s Farm` : 'Unknown Farm',
-        image: getEmojiForCrop(item.product?.crop?.type || 'OTHER'),
+        image: item.product?.imageUrl || item.product?.crop?.imageUrl || getEmojiForCrop(item.product?.crop?.type || 'OTHER'),
+        imageUrl: item.product?.imageUrl || item.product?.crop?.imageUrl || null,
+        cropType: item.product?.crop?.type || 'OTHER',
       })),
       shipment: order.shipment ? {
         status: order.shipment.status,

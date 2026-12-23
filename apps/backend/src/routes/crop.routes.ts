@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { getAllCrops, getMyCrops, createCrop, updateCropStage, updateCropEstimate, updateCrop } from '../controllers/crop.controller';
+import { getAllCrops, getMyCrops, createCrop, updateCropStage, updateCropEstimate, updateCrop, updateCropPhoto } from '../controllers/crop.controller';
 import { authenticate, authorize } from '../middleware/auth';
 
 const router = Router();
@@ -21,6 +21,9 @@ router.patch('/:id/stage', authorize('FARMER'), updateCropStage);
 
 // PATCH /api/crops/:id/estimate - Update crop estimated yield
 router.patch('/:id/estimate', authorize('FARMER'), updateCropEstimate);
+
+// PATCH /api/crops/:id/photo - Update crop camera photo & sync live to marketplace
+router.patch('/:id/photo', authorize('FARMER'), updateCropPhoto);
 
 // PATCH /api/crops/:id - Update crop details
 router.patch('/:id', authorize('FARMER'), updateCrop);

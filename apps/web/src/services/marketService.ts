@@ -13,6 +13,8 @@ export interface NearbyMandi {
 export interface MarketPrediction {
   crop: string;
   state: string;
+  farmState?: string;
+  isNationalFallback?: boolean;
   district?: string;
   marketName?: string;
   currentMSP: number;

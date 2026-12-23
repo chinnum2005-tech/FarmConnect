@@ -102,6 +102,7 @@ export const verifyProduct = async (req: any, res: Response) => {
           growthStage: fullCrop.growthStage,
           estimatedYield: fullCrop.estimatedYield,
           actualYield: fullCrop.actualYield,
+          imageUrl: fullCrop.imageUrl || null,
         },
         farm: {
           name: fullCrop.farm.name,

@@ -24,16 +24,33 @@ export const cropService = {
     expectedHarvest?: string;
     area: number;
     farmId: string;
+    estimatedYield?: number;
+    imageUrl?: string | null;
   }) => {
     const response = await api.post('/api/crops', cropData);
     return response.data;
   },
 
   /**
-   * Update crop growth stage
+   * Update crop growth stage (and optionally price/quantity/photo when marking HARVESTED)
    */
-  updateCropStage: async (cropId: string, growthStage: string) => {
-    const response = await api.patch(`/api/crops/${cropId}/stage`, { growthStage });
+  updateCropStage: async (
+    cropId: string,
+    growthStage: string,
+    extras?: { price?: number; quantity?: number; imageUrl?: string | null }
+  ) => {
+    const response = await api.patch(`/api/crops/${cropId}/stage`, {
+      growthStage,
+      ...(extras || {}),
+    });
+    return response.data;
+  },
+
+  /**
+   * Update crop camera photo and sync immediately to linked marketplace listing
+   */
+  updateCropPhoto: async (cropId: string, imageUrl: string | null) => {
+    const response = await api.patch(`/api/crops/${cropId}/photo`, { imageUrl });
     return response.data;
   },
 

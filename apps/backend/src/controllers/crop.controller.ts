@@ -3,7 +3,7 @@ import prisma from '../database/prisma';
 import { AppError } from '../middleware/errorHandler';
 import { AuthRequest } from '../middleware/auth';
 import { CreateCropInput, UpdateCropStageInput } from '../validators/schemas';
-import { ensureProductForHarvestedCrop } from './product.controller';
+import { ensureProductForHarvestedCrop, sanitizeImageUrl } from './product.controller';
 
 // Get all crops (admin only)
 export const getAllCrops = async (req: AuthRequest, res: Response) => {
@@ -157,7 +157,8 @@ export const createCrop = async (req: AuthRequest, res: Response) => {
       });
     }
 
-    const { estimatedYield } = req.body;
+    const { estimatedYield, imageUrl } = req.body;
+    const cleanImageUrl = sanitizeImageUrl(imageUrl);
 
     const createdCrop = await prisma.crop.create({
       data: {
@@ -170,6 +171,7 @@ export const createCrop = async (req: AuthRequest, res: Response) => {
         farmId: farm.id,
         fieldId: field.id,
         estimatedYield: estimatedYield ? Number(estimatedYield) : undefined,
+        imageUrl: cleanImageUrl ?? undefined,
       },
     });
 
@@ -199,7 +201,8 @@ export const updateCropStage = async (req: AuthRequest, res: Response) => {
     }
 
     const { id } = req.params;
-    const { growthStage, version } = req.body;
+    const { growthStage, version, price, quantity, imageUrl } = req.body;
+    const cleanImageUrl = sanitizeImageUrl(imageUrl);
 
     const crop = await prisma.crop.findUnique({ 
       where: { id },
@@ -224,12 +227,18 @@ export const updateCropStage = async (req: AuthRequest, res: Response) => {
       where: { id },
       data: { 
         growthStage,
+        ...(cleanImageUrl !== undefined ? { imageUrl: cleanImageUrl } : {}),
+        ...(quantity && Number(quantity) > 0 && growthStage === 'HARVESTED' ? { actualYield: Number(quantity) } : {}),
         version: { increment: 1 } 
       },
     });
 
     if (growthStage === 'HARVESTED') {
-      await ensureProductForHarvestedCrop(updatedCrop.id);
+      await ensureProductForHarvestedCrop(updatedCrop.id, {
+        price: price ? Number(price) : undefined,
+        quantity: quantity ? Number(quantity) : undefined,
+        imageUrl: cleanImageUrl,
+      });
     }
 
     res.json({ 
@@ -363,5 +372,56 @@ export const updateCrop = async (req: AuthRequest, res: Response) => {
     console.error('Error in updateCrop:', error?.message || error);
     if (error instanceof AppError) throw error;
     throw new AppError(error?.message || 'Failed to update crop details', 500);
+  }
+};
+
+// Update crop camera photo (allowed anytime — even after predictions or harvest — and syncs live to Marketplace)
+export const updateCropPhoto = async (req: AuthRequest, res: Response) => {
+  try {
+    if (!req.user?.id) {
+      throw new AppError('User ID not found', 401);
+    }
+
+    const { id } = req.params;
+    const { imageUrl } = req.body;
+    const cleanImageUrl = sanitizeImageUrl(imageUrl);
+
+    if (cleanImageUrl === undefined) {
+      throw new AppError('Please provide a valid image (JPEG/PNG/WebP data URL or HTTP URL).', 400);
+    }
+
+    const crop = await prisma.crop.findUnique({
+      where: { id },
+      include: { farm: true }
+    });
+
+    if (!crop) {
+      throw new AppError('Crop not found', 404);
+    }
+
+    if (crop.farm.userId !== req.user.id) {
+      throw new AppError('Unauthorized to update this crop photo', 403);
+    }
+
+    const updatedCrop = await prisma.crop.update({
+      where: { id },
+      data: { imageUrl: cleanImageUrl },
+    });
+
+    // Immediately sync photo to any active Marketplace product listing for this crop
+    await prisma.product.updateMany({
+      where: { cropId: id, status: 'ACTIVE' },
+      data: { imageUrl: cleanImageUrl },
+    });
+
+    res.json({
+      success: true,
+      data: updatedCrop,
+      message: 'Crop photo updated and synced to marketplace',
+    });
+  } catch (error: any) {
+    console.error('Error in updateCropPhoto:', error?.message || error);
+    if (error instanceof AppError) throw error;
+    throw new AppError(error?.message || 'Failed to update crop photo', 500);
   }
 };

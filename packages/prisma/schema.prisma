@@ -93,6 +93,8 @@ model User {
   phone         String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
+  resetPasswordToken   String?
+  resetPasswordExpires DateTime?
   farm          Farm?
   supplyChainEvents SupplyChainEvent[]
   cart          Cart?
@@ -165,6 +167,7 @@ model Crop {
   predictions     AIPrediction[]
   supplyChainEvents SupplyChainEvent[]
   qrCode          String?
+  imageUrl        String?
   version         Int         @default(1)
   createdAt       DateTime    @default(now())
   updatedAt       DateTime    @updatedAt
@@ -190,6 +193,7 @@ model Product {
   expiryDate      DateTime?
   batchNumber     String
   storageLocation String?
+  imageUrl        String?
   status          String   @default("ACTIVE") // ACTIVE, RECALLED, EXPIRED
   supplyChainEvents SupplyChainEvent[]
   cartItems       CartItem[]

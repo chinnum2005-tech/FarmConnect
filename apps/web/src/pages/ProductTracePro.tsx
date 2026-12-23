@@ -10,6 +10,7 @@ import {
 import MacDock, { DockItem } from '../components/ui/MacDock';
 import { verifyService, supplyChainService } from '../services';
 import SupplyChainMap from '../components/SupplyChainMap';
+import { getProductImageUrl } from '../utils/productImages';
 import { 
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, 
   ResponsiveContainer, BarChart, Bar, Cell
@@ -46,6 +47,7 @@ interface ProductInfo {
   carbonFootprint: number | string;
   actualYield?: number;
   estimatedYield?: number;
+  imageUrl?: string | null;
 }
 
 export default function ProductTracePro() {
@@ -158,6 +160,7 @@ export default function ProductTracePro() {
           carbonFootprint: footprint,
           actualYield: crop.actualYield,
           estimatedYield: crop.estimatedYield,
+          imageUrl: crop.imageUrl || response.data?.product?.imageUrl || null,
         });
       } else {
         throw new Error('Batch Not Found (404): No produce or crop record exists for this identifier.');
@@ -522,9 +525,16 @@ export default function ProductTracePro() {
               </div>
             </div>
 
-            <div className="ml-8 flex-shrink-0">
-              <div className="bg-white/20 backdrop-blur-sm rounded-2xl p-6 text-center">
-                <QrCode className="w-32 h-32 mx-auto mb-3" />
+            <div className="ml-6 flex-shrink-0 hidden md:flex items-center gap-4">
+              <div className="w-44 h-44 rounded-2xl overflow-hidden border-2 border-white/30 shadow-xl bg-white/10">
+                <img
+                  src={getProductImageUrl({ name: productInfo.name, cropType: productInfo.type, imageUrl: productInfo.imageUrl })}
+                  alt={productInfo.name}
+                  className="w-full h-full object-cover"
+                />
+              </div>
+              <div className="bg-white/20 backdrop-blur-sm rounded-2xl p-5 text-center max-w-[170px]">
+                <QrCode className="w-24 h-24 mx-auto mb-2" />
                 <div className="text-xs font-mono opacity-80 break-all">
                   {productInfo.qrCode}
                 </div>

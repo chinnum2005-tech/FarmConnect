@@ -15,6 +15,15 @@ export const loginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
+export const forgotPasswordSchema = z.object({
+  email: z.string().email('Invalid email address'),
+});
+
+export const resetPasswordSchema = z.object({
+  token: z.string().min(1, 'Reset token is required'),
+  password: z.string().min(6, 'Password must be at least 6 characters'),
+});
+
 // Farm schemas
 export const createFarmSchema = z.object({
   name: z.string().min(1, 'Farm name is required'),
@@ -29,6 +38,23 @@ export const createFarmSchema = z.object({
 });
 
 // Crop schemas
+const safeImageUrlSchema = z
+  .string()
+  .max(3_000_000, 'Image payload is too large (max ~2MB)')
+  .refine(
+    (val) =>
+      val.startsWith('data:image/jpeg;base64,') ||
+      val.startsWith('data:image/jpg;base64,') ||
+      val.startsWith('data:image/png;base64,') ||
+      val.startsWith('data:image/webp;base64,') ||
+      val.startsWith('/images/') ||
+      val.startsWith('https://') ||
+      val.startsWith('http://'),
+    'Invalid image URL or format'
+  )
+  .optional()
+  .nullable();
+
 export const createCropSchema = z.object({
   name: z.string().min(1, 'Crop name is required'),
   type: z.enum(['WHEAT', 'RICE', 'CORN', 'SOYBEANS', 'BARLEY', 'OATS', 'CANOLA', 'SORGHUM', 'OTHER']),
@@ -36,10 +62,14 @@ export const createCropSchema = z.object({
   plantingDate: z.string().transform((str) => new Date(str)),
   expectedHarvest: z.string().transform((str) => new Date(str)).optional(),
   area: z.number().positive('Area must be positive'),
+  imageUrl: safeImageUrlSchema,
 });
 
 export const updateCropStageSchema = z.object({
   growthStage: z.enum(['PLANTED', 'GERMINATION', 'VEGETATIVE', 'FLOWERING', 'FRUITING', 'MATURING', 'READY_FOR_HARVEST', 'HARVESTED']),
+  price: z.number().positive().optional(),
+  quantity: z.number().positive().optional(),
+  imageUrl: safeImageUrlSchema,
 });
 
 export const updateCropSchema = z.object({
@@ -49,6 +79,7 @@ export const updateCropSchema = z.object({
   plantingDate: z.string().transform((str) => new Date(str)).optional(),
   expectedHarvest: z.string().transform((str) => new Date(str)).optional(),
   area: z.number().positive('Area must be positive').optional(),
+  imageUrl: safeImageUrlSchema,
 });
 
 // Supply chain schemas

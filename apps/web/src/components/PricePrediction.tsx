@@ -32,6 +32,7 @@ interface PricePredictionProps {
 
 export default function PricePrediction({ address, lat, lng }: PricePredictionProps) {
   const [selectedCrop, setSelectedCrop] = useState<string>('WHEAT');
+  const [selectedMandiIdx, setSelectedMandiIdx] = useState<number>(0);
   const [prediction, setPrediction] = useState<MarketPrediction | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -40,6 +41,7 @@ export default function PricePrediction({ address, lat, lng }: PricePredictionPr
     let isMounted = true;
     setLoading(true);
     setError('');
+    setSelectedMandiIdx(0);
 
     const cropObj = CROPS.find(c => c.key === selectedCrop) || CROPS[0];
     
@@ -79,7 +81,17 @@ export default function PricePrediction({ address, lat, lng }: PricePredictionPr
       );
     }
 
-    const currentPrice = prediction.currentModalPrice || prediction.currentMSP;
+    const activeMandi =
+      prediction.nearbyMandis && prediction.nearbyMandis[selectedMandiIdx]
+        ? prediction.nearbyMandis[selectedMandiIdx]
+        : null;
+    const displayMarketName = activeMandi?.market || prediction.marketName || 'Regional APMC Mandi';
+    const displayState = activeMandi?.state || prediction.state;
+    const displayDistrict = activeMandi?.district || prediction.district;
+    const displayArrivalDate = activeMandi?.arrivalDate || prediction.arrivalDate || 'Today';
+    const currentPrice = activeMandi?.modalPrice || prediction.currentModalPrice || prediction.currentMSP;
+    const displayMinPrice = activeMandi?.minPrice ?? prediction.minPrice;
+    const displayMaxPrice = activeMandi?.maxPrice ?? prediction.maxPrice;
     const isPriceUp = currentPrice >= prediction.currentMSP;
     const priceChange = (((currentPrice - prediction.currentMSP) / prediction.currentMSP) * 100).toFixed(1);
 
@@ -93,19 +105,20 @@ export default function PricePrediction({ address, lat, lng }: PricePredictionPr
 
     const TrendIcon = trendConfig[trend].icon;
 
-    // Chart Data
-    const chartData = [
-      ...prediction.historicalSeries.map(h => ({
-        month: new Date(h.date).toLocaleDateString('en-IN', { month: 'short' }),
-        historical: h.price,
-        msp: prediction.currentMSP,
-      })),
-      ...prediction.projectedSeries.map(p => ({
-        month: new Date(p.date).toLocaleDateString('en-IN', { month: 'short' }),
-        projected: p.price,
-        msp: prediction.currentMSP,
-      })),
-    ];
+    // Chart Data — deduplicate monthly points & bridge last historical point into projected line
+    const histPoints = prediction.historicalSeries.slice(-6).map((h, i, arr) => ({
+      month: new Date(h.date).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' }),
+      historical: h.price,
+      projected: i === arr.length - 1 ? h.price : undefined,
+      msp: prediction.currentMSP,
+    }));
+    const projPoints = prediction.projectedSeries.map(p => ({
+      month: new Date(p.date).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' }),
+      historical: undefined,
+      projected: p.price,
+      msp: prediction.currentMSP,
+    }));
+    const chartData = [...histPoints, ...projPoints];
 
     return (
       <div className="p-6 space-y-6 animate-in fade-in duration-500">
@@ -116,20 +129,28 @@ export default function PricePrediction({ address, lat, lng }: PricePredictionPr
               <Store className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-sm text-white">{prediction.marketName || 'Regional APMC Mandi'}</span>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-sm text-white">{displayMarketName}</span>
                 <span className="px-2 py-0.5 bg-emerald-500/20 text-emerald-400 rounded-full text-[10px] font-bold">
-                  📍 {prediction.state}
+                  📍 {displayState}
                 </span>
+                {prediction.isNationalFallback && (
+                  <span className="px-2 py-0.5 bg-amber-500/20 text-amber-300 rounded-full text-[10px] font-semibold">
+                    National Mandi Fallback
+                  </span>
+                )}
               </div>
               <p className="text-xs text-gray-400 mt-0.5">
-                {prediction.district ? `District: ${prediction.district}` : 'Serving Registered Farm Region'} • Live Arrivals
+                {displayDistrict ? `District: ${displayDistrict}` : 'Serving Registered Farm Region'} • Live Arrivals
+                {prediction.isNationalFallback && prediction.farmState
+                  ? ` (no same-day ${prediction.farmState} arrivals reported)`
+                  : ''}
               </p>
             </div>
           </div>
           <div className="text-xs text-gray-400 flex items-center gap-1.5 bg-white/5 px-3 py-1.5 rounded-lg border border-white/10">
             <Calendar className="w-3.5 h-3.5 text-purple-400" />
-            <span>Arrivals: {prediction.arrivalDate || 'Today'}</span>
+            <span>Arrivals: {displayArrivalDate}</span>
           </div>
         </div>
 
@@ -152,16 +173,16 @@ export default function PricePrediction({ address, lat, lng }: PricePredictionPr
               <TrendIcon className={`w-4 h-4 ${trendConfig[trend].color}`} />
             </div>
             <p className={`text-2xl font-black ${trendConfig[trend].color}`}>
-              {prediction.currentModalPrice ? `₹${prediction.currentModalPrice}` : 'N/A'}
+              {currentPrice ? `₹${currentPrice}` : 'N/A'}
             </p>
             <div className="flex items-center gap-1.5 mt-1">
               <span className={`text-xs font-bold flex items-center ${isPriceUp ? 'text-emerald-600' : 'text-red-500'}`}>
                 {isPriceUp ? <ArrowUpRight className="w-3.5 h-3.5" /> : <ArrowDownRight className="w-3.5 h-3.5" />}
                 {isPriceUp ? '+' : ''}{priceChange}% vs MSP
               </span>
-              {prediction.minPrice && prediction.maxPrice && (
+              {displayMinPrice && displayMaxPrice && (
                 <span className="text-[10px] text-gray-500">
-                  (Range: ₹{prediction.minPrice} - ₹{prediction.maxPrice})
+                  (Range: ₹{Math.round(displayMinPrice)} - ₹{Math.round(displayMaxPrice)})
                 </span>
               )}
             </div>
@@ -237,18 +258,30 @@ export default function PricePrediction({ address, lat, lng }: PricePredictionPr
               Nearby Mandi Price Comparison ({prediction.state})
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-              {prediction.nearbyMandis.map((mandi, idx) => (
-                <div key={idx} className="bg-gray-50 dark:bg-gray-700/50 p-3 rounded-xl border border-gray-200/60 dark:border-gray-600 flex flex-col justify-between">
-                  <div>
-                    <span className="font-bold text-xs text-gray-900 dark:text-white line-clamp-1">{mandi.market}</span>
-                    <span className="text-[10px] text-gray-500 block">{mandi.district}</span>
-                  </div>
-                  <div className="mt-2 flex justify-between items-baseline">
-                    <span className="text-xs font-extrabold text-purple-600 dark:text-purple-400">₹{mandi.modalPrice}</span>
-                    <span className="text-[9px] text-gray-400">₹{mandi.minPrice}-{mandi.maxPrice}</span>
-                  </div>
-                </div>
-              ))}
+              {prediction.nearbyMandis.map((mandi, idx) => {
+                const isSelected = idx === selectedMandiIdx;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setSelectedMandiIdx(idx)}
+                    className={`text-left p-3 rounded-xl border transition-all flex flex-col justify-between cursor-pointer ${
+                      isSelected
+                        ? 'bg-purple-50 dark:bg-purple-950/50 border-purple-500 ring-2 ring-purple-300 shadow-sm'
+                        : 'bg-gray-50 dark:bg-gray-700/50 border-gray-200/60 dark:border-gray-600 hover:border-purple-300 hover:bg-purple-50/40'
+                    }`}
+                  >
+                    <div>
+                      <span className="font-bold text-xs text-gray-900 dark:text-white line-clamp-1">{mandi.market}</span>
+                      <span className="text-[10px] text-gray-500 block">{mandi.district}, {mandi.state}</span>
+                    </div>
+                    <div className="mt-2 flex justify-between items-baseline">
+                      <span className="text-xs font-extrabold text-purple-600 dark:text-purple-400">₹{mandi.modalPrice}</span>
+                      <span className="text-[9px] text-gray-400">₹{Math.round(mandi.minPrice)}-{Math.round(mandi.maxPrice)}</span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

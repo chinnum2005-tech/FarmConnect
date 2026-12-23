@@ -4,7 +4,7 @@ import { AppError } from '../middleware/errorHandler';
 import { AuthRequest } from '../middleware/auth';
 import { blockchainService } from '../services/blockchain.service';
 import { eventLifecycleService } from '../services/eventLifecycle.service';
-import { ensureProductForHarvestedCrop } from './product.controller';
+import { ensureProductForHarvestedCrop, sanitizeImageUrl } from './product.controller';
 
 /**
  * Get supply chain events for a product or crop
@@ -68,7 +68,8 @@ export const getProductTraceability = async (req: AuthRequest, res: Response) =>
  */
 export const addSupplyChainEvent = async (req: AuthRequest, res: Response) => {
   try {
-    const { productId, cropId, batchId, eventType, location, description, metadata, latitude, longitude } = req.body;
+    const { productId, cropId, batchId, eventType, location, description, metadata, latitude, longitude, imageUrl, price, quantity } = req.body;
+    const cleanImageUrl = sanitizeImageUrl(imageUrl);
     const userId = req.user!.id;
 
     const targetId = productId || cropId || batchId;
@@ -128,10 +129,18 @@ export const addSupplyChainEvent = async (req: AuthRequest, res: Response) => {
       if (validGrowthStages.includes(eventType)) {
         await prisma.crop.update({
           where: { id: crop.id },
-          data: { growthStage: eventType as any }
+          data: {
+            growthStage: eventType as any,
+            ...(cleanImageUrl !== undefined ? { imageUrl: cleanImageUrl } : {}),
+            ...(quantity && Number(quantity) > 0 && eventType === 'HARVESTED' ? { actualYield: Number(quantity) } : {}),
+          }
         });
         if (eventType === 'HARVESTED') {
-          await ensureProductForHarvestedCrop(crop.id);
+          await ensureProductForHarvestedCrop(crop.id, {
+            price: price ? Number(price) : undefined,
+            quantity: quantity ? Number(quantity) : undefined,
+            imageUrl: cleanImageUrl,
+          });
         }
       }
     }

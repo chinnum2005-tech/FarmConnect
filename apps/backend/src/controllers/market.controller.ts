@@ -92,9 +92,11 @@ export const getMarketPrediction = async (req: Request, res: Response, next: Nex
 
     // 2. Fetch live Agmarknet prices for this commodity in the farmer's state
     let latestRecords = await fetchLatestPrices(agmarknetCommodity, state);
+    let usedNationalFallback = false;
     if (!latestRecords || latestRecords.length === 0) {
       // If state filter had no records today, query nationwide commodity records
       latestRecords = await fetchLatestPrices(agmarknetCommodity);
+      usedNationalFallback = true;
     }
 
     // 3. Find matching or closest Mandi record
@@ -157,10 +159,24 @@ export const getMarketPrediction = async (req: Request, res: Response, next: Nex
       }
     });
 
-    let historicalSeries = history.map(h => ({
-      date: h.date.toISOString().split('T')[0],
-      price: h.modalPrice
-    }));
+    // Group historical records by month (YYYY-MM) to produce a clean 6-month series without duplicate labels
+    const monthlyMap = new Map<string, { sum: number; count: number; latestDate: string }>();
+    for (const h of history) {
+      const iso = h.date.toISOString().split('T')[0];
+      const monthKey = iso.slice(0, 7);
+      const cur = monthlyMap.get(monthKey) || { sum: 0, count: 0, latestDate: iso };
+      cur.sum += h.modalPrice;
+      cur.count += 1;
+      if (iso > cur.latestDate) cur.latestDate = iso;
+      monthlyMap.set(monthKey, cur);
+    }
+    let historicalSeries = Array.from(monthlyMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-6)
+      .map(([, v]) => ({
+        date: v.latestDate,
+        price: Math.round(v.sum / v.count),
+      }));
 
     // Fallback if no modal price found from live API
     if (!currentModalPrice) {
@@ -240,6 +256,8 @@ export const getMarketPrediction = async (req: Request, res: Response, next: Nex
     res.status(200).json({
       crop: cropKey,
       state: selectedRecord?.state || state,
+      farmState: state,
+      isNationalFallback: usedNationalFallback || (selectedRecord?.state ? selectedRecord.state.toLowerCase() !== state.toLowerCase() : false),
       district: selectedRecord?.district || district,
       marketName: marketName,
       currentMSP: mspInfo.pricePerQuintal,

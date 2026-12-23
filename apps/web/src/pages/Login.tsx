@@ -43,7 +43,7 @@ export default function Login({ onLogin }: LoginProps) {
           setError(response.message || 'Registration failed');
         }
       } else {
-        const response = await authService.login(formData.email, formData.password);
+        const response = await authService.login(formData.email.trim(), formData.password);
         if (response.success && response.data) {
           localStorage.setItem('user', JSON.stringify(response.data.user));
           onLogin(response.data.user);
@@ -172,7 +172,7 @@ export default function Login({ onLogin }: LoginProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    setFormData(prev => ({ ...prev, email: 'farmer@farmconnect.in', password: 'farmer123' }));
+                    setFormData(prev => ({ ...prev, email: 'farmer@agrotrace.com', password: 'Farmer@123' }));
                     setError('');
                   }}
                   className="px-2.5 py-1.5 rounded-lg bg-green-500/20 hover:bg-green-500/30 text-green-300 border border-green-500/30 text-xs font-semibold transition-all text-center"
@@ -182,7 +182,7 @@ export default function Login({ onLogin }: LoginProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    setFormData(prev => ({ ...prev, email: 'distributor@farmconnect.in', password: 'dist123' }));
+                    setFormData(prev => ({ ...prev, email: 'distributor@agrotrace.com', password: 'Distributor@123' }));
                     setError('');
                   }}
                   className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 text-xs font-semibold transition-all text-center"
@@ -192,7 +192,7 @@ export default function Login({ onLogin }: LoginProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    setFormData(prev => ({ ...prev, email: 'consumer@farmconnect.in', password: 'consumer123' }));
+                    setFormData(prev => ({ ...prev, email: 'consumer@agrotrace.com', password: 'Consumer@123' }));
                     setError('');
                   }}
                   className="px-2.5 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 text-xs font-semibold transition-all text-center"
@@ -202,7 +202,7 @@ export default function Login({ onLogin }: LoginProps) {
                 <button
                   type="button"
                   onClick={() => {
-                    setFormData(prev => ({ ...prev, email: 'admin@farmconnect.in', password: 'admin123' }));
+                    setFormData(prev => ({ ...prev, email: 'admin@agrotrace.com', password: 'Admin@123' }));
                     setError('');
                   }}
                   className="px-2.5 py-1.5 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 text-purple-300 border border-purple-500/30 text-xs font-semibold transition-all text-center"
