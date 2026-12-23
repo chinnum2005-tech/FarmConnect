@@ -124,7 +124,7 @@ app.use(rlsMiddleware);
 // Rate limiting
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: process.env.NODE_ENV === 'development' ? 5000 : 1000, // Generous limit for demo & dashboard polling
+  max: 5000, // Generous limit for multi-device live dashboard polling during demos
   standardHeaders: true,
   legacyHeaders: false,
   message: {

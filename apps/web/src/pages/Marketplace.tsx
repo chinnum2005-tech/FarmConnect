@@ -17,6 +17,7 @@ interface Product {
   id: string;
   name: string;
   farmName: string;
+  farmCount?: number;
   price: number;
   unit: string;
   rating: number;
@@ -27,6 +28,8 @@ interface Product {
   cropType?: string;
   batchNumber?: string;
   availableQuantity?: number;
+  isLowStock?: boolean;
+  isOutOfStock?: boolean;
   updatedAt?: string;
 }
 
@@ -57,6 +60,48 @@ export default function Marketplace() {
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [ordersLoading, setOrdersLoading] = useState(false);
+  const [cardQuantities, setCardQuantities] = useState<Record<string, number>>({});
+
+  const getCardQty = (productId: string) => cardQuantities[productId] || 1;
+  const setCardQty = (product: Product, nextQty: number) => {
+    const clean = Math.max(1, Math.floor(nextQty) || 1);
+    const max = product.availableQuantity;
+    if (max !== undefined && max <= 0) return;
+    if (max !== undefined && clean > max) {
+      if (max < 5) {
+        showToast(`Out of stock beyond limit! Only ${max} kg of ${product.name} left.`, 'error');
+      } else {
+        showToast(`Out of stock for ${clean} kg of ${product.name}. Maximum available limit reached.`, 'error');
+      }
+      setCardQuantities(prev => ({ ...prev, [product.id]: max }));
+      return;
+    }
+    setCardQuantities(prev => ({ ...prev, [product.id]: clean }));
+  };
+
+  // Stock badge rule: NEVER expose exact bulk stock; only show exact qty when < 5 kg!
+  const renderStockBadge = (product: Product) => {
+    const qty = Number(product.availableQuantity ?? 0);
+    if (qty <= 0) {
+      return (
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-red-100 text-red-700 border border-red-200">
+          Out of Stock
+        </span>
+      );
+    }
+    if (qty < 5) {
+      return (
+        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-300 animate-pulse">
+          Only {qty} kg left!
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+        ✓ In Stock
+      </span>
+    );
+  };
 
   const loadMyOrders = async (silent = false) => {
     if (!localStorage.getItem('token')) return;
@@ -75,18 +120,27 @@ export default function Marketplace() {
 
   useEffect(() => {
     loadProducts();
+    if (localStorage.getItem('token')) {
+      loadMyOrders(true);
+    }
     const params = new URLSearchParams(window.location.search);
     if (params.get('orders') === 'open' || params.get('session_id')) {
       setShowMyOrdersModal(true);
       loadMyOrders();
     }
-    // Auto-sync marketplace every 10s so new farmer harvests & camera photos appear live
+    // Auto-sync marketplace every 5s so new farmer harvests & camera photos appear live
     const interval = setInterval(() => {
       loadProducts(true);
-    }, 10000);
-    const onFocus = () => loadProducts(true);
+    }, 5000);
+    const onFocus = () => {
+      loadProducts(true);
+      if (localStorage.getItem('token')) loadMyOrders(true);
+    };
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') loadProducts(true);
+      if (document.visibilityState === 'visible') {
+        loadProducts(true);
+        if (localStorage.getItem('token')) loadMyOrders(true);
+      }
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
@@ -97,11 +151,11 @@ export default function Marketplace() {
     };
   }, []);
 
-  // Auto-poll consumer orders & shipment tracking every 10s while My Orders modal is open
+  // Auto-poll consumer orders & shipment tracking every 5s while My Orders modal is open
   useEffect(() => {
     if (!showMyOrdersModal) return;
     loadMyOrders(true);
-    const interval = setInterval(() => loadMyOrders(true), 10000);
+    const interval = setInterval(() => loadMyOrders(true), 5000);
     return () => clearInterval(interval);
   }, [showMyOrdersModal]);
 
@@ -147,26 +201,56 @@ export default function Marketplace() {
     setTimeout(() => setToast(null), 3000);
   };
 
-  const addToCart = (product: Product) => {
-    // Check if already in cart
-    if (cart.find(item => item.id === product.id)) {
-      showToast(`${product.name} is already in cart`, 'error');
+  const addToCart = (product: Product, qtyToAdd?: number) => {
+    const qty = Math.max(1, Math.floor(qtyToAdd ?? getCardQty(product.id)) || 1);
+    const max = Number(product.availableQuantity ?? 0);
+    if (max <= 0) {
+      showToast(`${product.name} is currently Out of Stock!`, 'error');
       return;
     }
-    setCart([...cart, { ...product, cartQuantity: 1 }]);
-    showToast(`${product.name} added to cart!`);
+    const existing = cart.find(item => item.id === product.id);
+    if (existing) {
+      const nextQ = (existing.cartQuantity || 1) + qty;
+      if (nextQ > max) {
+        showToast(
+          max < 5
+            ? `Out of stock beyond limit! Only ${max} kg of ${product.name} left.`
+            : `Out of stock for ${nextQ} kg of ${product.name}. Maximum available limit reached.`,
+          'error'
+        );
+        setCart(cart.map(item => item.id === product.id ? { ...item, cartQuantity: max, availableQuantity: max } : item));
+        return;
+      }
+      setCart(cart.map(item => item.id === product.id ? { ...item, cartQuantity: nextQ, availableQuantity: max } : item));
+      showToast(`Updated ${product.name} in cart to ${nextQ} kg!`);
+      return;
+    }
+    const capped = Math.min(qty, max);
+    setCart([...cart, { ...product, cartQuantity: capped }]);
+    showToast(`Added ${capped} kg of ${product.name} to cart!`);
   };
 
-  const updateCartQuantity = (productId: string, delta: number) => {
+  const updateCartQuantity = (productId: string, deltaOrExact: number, isExact = false) => {
     setCart(cart.map(item => {
       if (item.id === productId) {
-        const newQ = (item.cartQuantity || 1) + delta;
-        if (newQ < 1) return item;
-        if (item.availableQuantity !== undefined && newQ > item.availableQuantity) {
-          showToast('Demand exceeds available stock!', 'error');
+        const liveProd = products.find(p => p.id === productId);
+        const max = Number(liveProd?.availableQuantity ?? item.availableQuantity ?? 0);
+        const newQ = isExact ? Math.floor(deltaOrExact) : (item.cartQuantity || 1) + deltaOrExact;
+        if (!Number.isFinite(newQ) || newQ < 1) return item;
+        if (max <= 0) {
+          showToast(`${item.name} is currently Out of Stock!`, 'error');
           return item;
         }
-        return { ...item, cartQuantity: newQ };
+        if (newQ > max) {
+          showToast(
+            max < 5
+              ? `Out of stock beyond limit! Only ${max} kg of ${item.name} left.`
+              : `Out of stock for ${newQ} kg of ${item.name}. Maximum available limit reached.`,
+            'error'
+          );
+          return { ...item, cartQuantity: max, availableQuantity: max };
+        }
+        return { ...item, cartQuantity: newQ, availableQuantity: max };
       }
       return item;
     }));
@@ -177,6 +261,13 @@ export default function Marketplace() {
   };
 
   const handleBuyNow = async (product: Product) => {
+    const max = Number(product.availableQuantity ?? 0);
+    if (max <= 0) {
+      showToast(`${product.name} is currently Out of Stock!`, 'error');
+      return;
+    }
+    const chosen = Math.min(getCardQty(product.id), max);
+    setOrderQuantity(chosen);
     setSelectedProduct(product);
     setShowOrderModal(true);
   };
@@ -366,15 +457,28 @@ export default function Marketplace() {
       
       {/* Hero Section */}
       <section className="bg-gradient-to-r from-primary to-primary-light text-white py-16 relative">
-        <div className="absolute top-4 right-4 sm:top-8 sm:right-8 z-10">
+        <div className="absolute top-4 right-4 sm:top-8 sm:right-8 z-10 flex items-center gap-2.5">
+          <button
+            onClick={handleTrackOrder}
+            className="flex items-center gap-2 px-4 py-2.5 bg-white text-emerald-800 hover:bg-emerald-50 rounded-full font-bold text-sm shadow-lg transition-colors"
+          >
+            <Package className="h-4 w-4 text-emerald-600" />
+            <span>My Orders</span>
+            {myOrders.length > 0 && (
+              <span className="bg-emerald-600 text-white text-[11px] font-bold px-1.5 py-0.5 rounded-full">
+                {myOrders.length}
+              </span>
+            )}
+          </button>
           <button 
             onClick={() => setShowCart(true)} 
             className="relative p-3 bg-white/20 hover:bg-white/30 backdrop-blur-md rounded-full transition-colors"
+            aria-label="Open Cart"
           >
             <ShoppingCart className="h-6 w-6" />
             {cart.length > 0 && (
               <span className="absolute -top-1 -right-1 bg-red-500 text-white text-xs font-bold w-5 h-5 rounded-full flex items-center justify-center">
-                {cart.length}
+                {cart.reduce((sum, i) => sum + (i.cartQuantity || 1), 0)}
               </span>
             )}
           </button>
@@ -521,9 +625,12 @@ export default function Marketplace() {
                   <div className="p-6">
 
                     {/* Product Info */}
-                    <h3 className="text-xl font-bold text-gray-900 mb-2">
-                      {product.name}
-                    </h3>
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      <h3 className="text-xl font-bold text-gray-900">
+                        {product.name}
+                      </h3>
+                      {renderStockBadge(product)}
+                    </div>
                     
                     <div className="flex items-center space-x-2 mb-3">
                       <Leaf className="h-4 w-4 text-primary" />
@@ -542,7 +649,7 @@ export default function Marketplace() {
                     </div>
 
                     {/* Price & Action Buttons */}
-                    <div className="space-y-2">
+                    <div className="space-y-3">
                       <div className="flex items-center justify-between">
                         <div>
                           <span className="text-2xl font-bold text-primary">₹{(product.price * 1.05).toFixed(2)}</span>
@@ -551,19 +658,60 @@ export default function Marketplace() {
                             Includes 5% distributor fee
                           </div>
                         </div>
+
+                        {/* Inline Quantity Selector */}
+                        {(product.availableQuantity ?? 0) > 0 && (
+                          <div className="flex items-center border border-gray-200 rounded-xl bg-white shadow-sm overflow-hidden">
+                            <button
+                              type="button"
+                              onClick={() => setCardQty(product, getCardQty(product.id) - 1)}
+                              className="w-8 h-8 flex items-center justify-center text-gray-700 hover:bg-gray-100 font-bold"
+                              aria-label="Decrease quantity"
+                            >
+                              -
+                            </button>
+                            <input
+                              type="number"
+                              min={1}
+                              value={getCardQty(product.id)}
+                              onChange={(e) => setCardQty(product, Number(e.target.value))}
+                              className="w-12 text-center text-sm font-bold text-gray-900 focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                              aria-label="Quantity in kg"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setCardQty(product, getCardQty(product.id) + 1)}
+                              className="w-8 h-8 flex items-center justify-center text-gray-700 hover:bg-gray-100 font-bold"
+                              aria-label="Increase quantity"
+                            >
+                              +
+                            </button>
+                            <span className="pr-2 text-[11px] font-semibold text-gray-500">kg</span>
+                          </div>
+                        )}
                       </div>
                       <div className="space-y-2">
                         <div className="flex gap-2">
                           <button
                             onClick={() => addToCart(product)}
-                            className="flex-1 bg-primary hover:bg-primary-dark text-white px-4 py-2 rounded-lg transition-colors flex items-center justify-center space-x-2"
+                            disabled={(product.availableQuantity ?? 0) <= 0}
+                            className={`flex-1 px-4 py-2 rounded-lg transition-colors flex items-center justify-center space-x-2 ${
+                              (product.availableQuantity ?? 0) <= 0
+                                ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                                : 'bg-primary hover:bg-primary-dark text-white'
+                            }`}
                           >
                             <ShoppingCart className="h-4 w-4" />
-                            <span>Add to Cart</span>
+                            <span>{(product.availableQuantity ?? 0) <= 0 ? 'Out of Stock' : 'Add to Cart'}</span>
                           </button>
                           <button
                             onClick={() => handleBuyNow(product)}
-                            className="flex-1 bg-accent hover:bg-accent-dark text-white px-4 py-2 rounded-lg transition-colors flex items-center justify-center space-x-2"
+                            disabled={(product.availableQuantity ?? 0) <= 0}
+                            className={`flex-1 px-4 py-2 rounded-lg transition-colors flex items-center justify-center space-x-2 ${
+                              (product.availableQuantity ?? 0) <= 0
+                                ? 'bg-gray-300 text-gray-500 cursor-not-allowed'
+                                : 'bg-accent hover:bg-accent-dark text-white'
+                            }`}
                           >
                             <IndianRupee className="h-4 w-4" />
                             <span>Buy Now</span>
@@ -640,22 +788,59 @@ export default function Marketplace() {
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Quantity (kg) 
-                  {selectedProduct.availableQuantity !== undefined && (
-                    <span className="text-gray-500 ml-2">
-                      (Max: {selectedProduct.availableQuantity}kg)
-                    </span>
-                  )}
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  max={selectedProduct.availableQuantity}
-                  value={orderQuantity}
-                  onChange={(e) => setOrderQuantity(parseFloat(e.target.value) || 1)}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
-                />
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-sm font-medium text-gray-700">
+                    Quantity (kg)
+                  </label>
+                  {renderStockBadge(selectedProduct)}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setOrderQuantity(q => Math.max(1, q - 1))}
+                    className="w-11 h-11 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-lg"
+                  >
+                    -
+                  </button>
+                  <input
+                    type="number"
+                    min="1"
+                    value={orderQuantity}
+                    onChange={(e) => {
+                      const val = Math.max(1, Math.floor(Number(e.target.value)) || 1);
+                      setOrderQuantity(val);
+                    }}
+                    className="flex-1 text-center px-4 py-2.5 border border-gray-300 rounded-xl font-bold text-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const max = Number(selectedProduct.availableQuantity ?? 0);
+                      const next = orderQuantity + 1;
+                      if (max > 0 && next > max) {
+                        showToast(
+                          max < 5
+                            ? `Out of stock beyond limit! Only ${max} kg left.`
+                            : `Out of stock for ${next} kg! Maximum available limit reached.`,
+                          'error'
+                        );
+                        setOrderQuantity(max);
+                        return;
+                      }
+                      setOrderQuantity(next);
+                    }}
+                    className="w-11 h-11 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-800 font-bold text-lg"
+                  >
+                    +
+                  </button>
+                </div>
+                {selectedProduct.availableQuantity != null && orderQuantity > Number(selectedProduct.availableQuantity) && (
+                  <p className="text-xs font-semibold text-red-600 mt-2">
+                    {Number(selectedProduct.availableQuantity) < 5
+                      ? `Out of stock for ${orderQuantity} kg — only ${selectedProduct.availableQuantity} kg left.`
+                      : `Out of stock for ${orderQuantity} kg — requested quantity exceeds available farm stock.`}
+                  </p>
+                )}
               </div>
 
               <div className="bg-blue-50 p-4 rounded-lg">
@@ -676,7 +861,7 @@ export default function Marketplace() {
 
               <div className="text-sm text-gray-600">
                 <p>📦 Delivery in 3-5 business days</p>
-                <p>✓ Blockchain verified product</p>
+                <p>✓ Verified farm-to-table tracking</p>
                 <p>✓ Direct from farmer</p>
               </div>
               
@@ -690,12 +875,12 @@ export default function Marketplace() {
                 disabled={selectedProduct.availableQuantity != null && orderQuantity > Number(selectedProduct.availableQuantity)}
                 className={`w-full py-3 rounded-lg font-semibold transition-colors flex items-center justify-center space-x-2 ${
                   selectedProduct.availableQuantity != null && orderQuantity > Number(selectedProduct.availableQuantity)
-                    ? 'bg-gray-400 text-gray-200 cursor-not-allowed'
+                    ? 'bg-red-100 text-red-700 cursor-not-allowed border border-red-200'
                     : 'bg-accent hover:bg-accent-dark text-white'
                 } relative z-[100]`}
               >
                 {selectedProduct.availableQuantity != null && orderQuantity > Number(selectedProduct.availableQuantity) ? (
-                  <span>Demand Exceeds Available Stock</span>
+                  <span>Out of Stock — Exceeds Available Limit</span>
                 ) : (
                   <>
                     <ShoppingCart className="h-5 w-5" />
@@ -975,9 +1160,16 @@ export default function Marketplace() {
                         <div className="flex-1">
                           <h4 className="font-bold text-gray-900">{item.name}</h4>
                           <p className="text-sm text-gray-500">₹{item.price} / kg</p>
-                          <div className="flex items-center gap-3 mt-2">
+                          <div className="flex items-center gap-2 mt-2">
                             <button onClick={() => updateCartQuantity(item.id, -1)} className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-600 font-bold hover:bg-gray-200">-</button>
-                            <span className="font-semibold">{item.cartQuantity} kg</span>
+                            <input
+                              type="number"
+                              min={1}
+                              value={item.cartQuantity}
+                              onChange={(e) => updateCartQuantity(item.id, Number(e.target.value), true)}
+                              className="w-14 text-center border border-gray-200 rounded-lg py-1 font-semibold text-sm [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            />
+                            <span className="text-xs font-semibold text-gray-500">kg</span>
                             <button onClick={() => updateCartQuantity(item.id, 1)} className="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-600 font-bold hover:bg-gray-200">+</button>
                           </div>
                         </div>

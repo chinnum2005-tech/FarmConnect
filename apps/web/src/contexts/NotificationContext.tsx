@@ -105,7 +105,7 @@ export function NotificationProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     fetchFeed();
-    const interval = setInterval(fetchFeed, 10000);
+    const interval = setInterval(fetchFeed, 5000);
     const onFocus = () => fetchFeed();
     const onVisibility = () => {
       if (document.visibilityState === 'visible') fetchFeed();

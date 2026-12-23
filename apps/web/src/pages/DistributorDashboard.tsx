@@ -95,7 +95,7 @@ export default function DistributorDashboard() {
 
   useEffect(() => {
     loadData();
-    const interval = setInterval(() => loadData(true), 12000);
+    const interval = setInterval(() => loadData(true), 5000);
     const onFocus = () => loadData(true);
     const onVisibility = () => {
       if (document.visibilityState === 'visible') loadData(true);

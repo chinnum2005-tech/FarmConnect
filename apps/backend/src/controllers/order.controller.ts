@@ -35,32 +35,74 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
       throw new AppError('Shipping address is required', 400);
     }
 
+    // Smart multi-farmer inventory allocation:
+    // If Farmer 1 has 100kg & Farmer 2 has 80kg of the same product name,
+    // allow consumers to order up to 180kg total and split OrderItems across both farmers.
+    const allocateProductAcrossFarmers = async (
+      requestedProductId: string,
+      requestedQuantity: number
+    ) => {
+      const qty = Number(requestedQuantity);
+      if (!Number.isFinite(qty) || qty <= 0) {
+        throw new AppError('Quantity must be greater than 0', 400);
+      }
+
+      const primary = await prisma.product.findUnique({ where: { id: requestedProductId } });
+      if (!primary) throw new AppError(`Product ${requestedProductId} not found`, 404);
+
+      const normName = (primary.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const allActive = await prisma.product.findMany({
+        where: { status: 'ACTIVE', quantity: { gt: 0 } },
+        orderBy: { createdAt: 'asc' },
+      });
+
+      const matching = allActive
+        .filter((p) => (p.name || '').trim().toLowerCase().replace(/\s+/g, ' ') === normName)
+        .sort((a, b) => {
+          if (a.id === primary.id) return -1;
+          if (b.id === primary.id) return 1;
+          return (b.quantity || 0) - (a.quantity || 0);
+        });
+
+      const combinedStock = matching.reduce((sum, p) => sum + Math.max(0, Number(p.quantity) || 0), 0);
+
+      if (qty > combinedStock) {
+        if (combinedStock <= 0) {
+          throw new AppError(`${primary.name} is currently Out of Stock.`, 400);
+        }
+        if (combinedStock < 5) {
+          throw new AppError(`Out of stock for that quantity. Only ${combinedStock} kg of ${primary.name} left.`, 400);
+        }
+        throw new AppError(`Out of stock for that quantity. Requested ${qty} kg of ${primary.name} exceeds available stock.`, 400);
+      }
+
+      const allocations: { productId: string; quantity: number; product: any }[] = [];
+      let remaining = qty;
+      for (const supplierProd of matching) {
+        if (remaining <= 0) break;
+        const take = Math.min(remaining, Number(supplierProd.quantity) || 0);
+        if (take > 0) {
+          allocations.push({
+            productId: supplierProd.id,
+            quantity: take,
+            product: supplierProd,
+          });
+          remaining = parseFloat((remaining - take).toFixed(4));
+        }
+      }
+      return allocations;
+    };
+
     let itemsToProcess: any[] = [];
 
     if (productId && quantity) {
-      // Direct buy flow
-      const product = await prisma.product.findUnique({ where: { id: productId } });
-      if (!product) throw new AppError('Product not found', 404);
-      if (product.quantity < quantity) throw new AppError(`Insufficient stock. Only ${product.quantity}kg available.`, 400);
-      
-      itemsToProcess = [{
-        productId: product.id,
-        quantity: quantity,
-        product: product
-      }];
+      // Direct buy flow with multi-farmer pooling
+      itemsToProcess = await allocateProductAcrossFarmers(productId, Number(quantity));
     } else if (items && Array.isArray(items) && items.length > 0) {
-      // Cart flow from frontend
+      // Cart flow from frontend with multi-farmer pooling
       for (const item of items) {
-        const product = await prisma.product.findUnique({ where: { id: item.productId } });
-        if (!product) throw new AppError(`Product ${item.productId} not found`, 404);
-        if (product.quantity < item.quantity) {
-          throw new AppError(`Insufficient stock for ${product.name}. Only ${product.quantity}kg available.`, 400);
-        }
-        itemsToProcess.push({
-          productId: product.id,
-          quantity: item.quantity,
-          product: product
-        });
+        const allocated = await allocateProductAcrossFarmers(item.productId, Number(item.quantity));
+        itemsToProcess.push(...allocated);
       }
     } else {
       throw new AppError('No items to process', 400);
@@ -481,7 +523,7 @@ export const getFarmerOrders = async (req: AuthRequest, res: Response) => {
  * Explicit state transition policy for orders
  */
 const VALID_ORDER_TRANSITIONS: Record<string, string[]> = {
-  'PENDING': ['CANCELLED'],           // 'PAID' can only be set via payment webhook
+  'PENDING': ['PROCESSING', 'CANCELLED'], // 'PROCESSING' only allowed if paymentStatus === 'PAID'
   'PAID': ['PROCESSING', 'CANCELLED'],
   'PROCESSING': ['IN_TRANSIT', 'CANCELLED'],
   'IN_TRANSIT': ['DELIVERED'],
@@ -643,7 +685,7 @@ export const updateOrderStatus = async (req: AuthRequest, res: Response) => {
       if (!hasFarmerProduct) {
         throw new AppError('Unauthorized to modify this order: does not contain your farm products', 403);
       }
-      if (existingOrder.status === 'PENDING') {
+      if (existingOrder.status === 'PENDING' && existingOrder.paymentStatus !== 'PAID') {
         throw new AppError('Cannot process an unpaid order. Payment must be confirmed first.', 400);
       }
       if (!['PROCESSING', 'CANCELLED'].includes(status)) {

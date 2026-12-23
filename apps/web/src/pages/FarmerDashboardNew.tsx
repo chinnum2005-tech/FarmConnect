@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -52,6 +52,7 @@ export default function FarmerDashboard() {
   const [farm, setFarm] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [orders, setOrders] = useState<any[]>([]);
+  const knownOrderIdsRef = useRef<Set<string> | null>(null);
   const [showQRModal, setShowQRModal] = useState(false);
   const [selectedCrop, setSelectedCrop] = useState<any>(null);
   const [activeTab, setActiveTab] = useState<'overview' | 'crops' | 'ndvi' | 'recommendations' | 'orders'>('overview');
@@ -125,7 +126,7 @@ export default function FarmerDashboard() {
       setActiveTab(tabParam as any);
     }
     loadDashboardData();
-    const interval = setInterval(() => loadDashboardData(true), 12000);
+    const interval = setInterval(() => loadDashboardData(true), 5000);
     const onFocus = () => loadDashboardData(true);
     const onVisibility = () => {
       if (document.visibilityState === 'visible') loadDashboardData(true);
@@ -209,6 +210,16 @@ export default function FarmerDashboard() {
         const ordersRes = await orderService.getFarmerOrders();
         if (ordersRes && ordersRes.data) {
           fetchedOrders = ordersRes.data;
+          // Alert farmer immediately when a brand-new consumer order arrives during live sync
+          if (knownOrderIdsRef.current !== null) {
+            const newlyArrived = fetchedOrders.filter(o => !knownOrderIdsRef.current!.has(o.id));
+            if (newlyArrived.length > 0) {
+              const latest = newlyArrived[0];
+              toast.success(`🛒 New order #${latest.id.slice(-6).toUpperCase()} from ${latest.consumerName || 'a consumer'}! Click Orders to pack.`);
+              window.dispatchEvent(new Event('agrotrace-refresh'));
+            }
+          }
+          knownOrderIdsRef.current = new Set(fetchedOrders.map(o => o.id));
           setOrders(fetchedOrders);
         }
       } catch (err) {
@@ -483,9 +494,14 @@ export default function FarmerDashboard() {
     { month: 'Jun', revenue: 35000 },
   ];
 
+  const pendingPackCount = orders.filter(
+    o => o.status === 'PAID' || (o.status === 'PENDING' && o.paymentStatus === 'PAID')
+  ).length;
+
   const dockItems: DockItem[] = [
     { id: 'dashboard', icon: Leaf,         label: t('nav.dashboard'), active: activeTab === 'overview', gradient: 'linear-gradient(135deg,#22c55e,#15803d)',  onClick: () => setActiveTab('overview') },
-    { id: 'crops',     icon: Package,      label: 'Crops',        active: activeTab === 'crops',    gradient: 'linear-gradient(135deg,#f59e0b,#d97706)',  onClick: () => setActiveTab('crops') },
+    { id: 'orders',    icon: ShoppingCart, label: 'Orders',           active: activeTab === 'orders',   badge: pendingPackCount || undefined, gradient: 'linear-gradient(135deg,#ef4444,#b91c1c)', onClick: () => setActiveTab('orders') },
+    { id: 'crops',     icon: Package,      label: 'Crops',            active: activeTab === 'crops',    gradient: 'linear-gradient(135deg,#f59e0b,#d97706)',  onClick: () => setActiveTab('crops') },
     { id: 'ndvi',      icon: Satellite,    label: 'Satellite NDVI',active: activeTab === 'ndvi',    gradient: 'linear-gradient(135deg,#059669,#047857)',  onClick: () => setActiveTab('ndvi') },
     { id: 'advisory',  icon: Sparkles,     label: 'AI Advisory',  active: activeTab === 'recommendations', gradient: 'linear-gradient(135deg,#8b5cf6,#6d28d9)', onClick: () => setActiveTab('recommendations') },
     { id: 'weather',   icon: Sun,          label: 'Weather AI',                gradient: 'linear-gradient(135deg,#3b82f6,#1d4ed8)',  onClick: () => window.location.href='/weather' },
@@ -565,25 +581,59 @@ export default function FarmerDashboard() {
           </div>
         </motion.div>
 
+        {/* High-Visibility New Order Alert Banner */}
+        {pendingPackCount > 0 && (
+          <motion.div
+            initial={{ opacity: 0, y: -10 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mb-6 bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md"
+          >
+            <div className="flex items-center gap-3">
+              <div className="p-2.5 bg-amber-500 text-white rounded-xl animate-pulse">
+                <ShoppingCart className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="font-extrabold text-amber-950 text-sm sm:text-base">
+                  {pendingPackCount} New Consumer Order{pendingPackCount > 1 ? 's' : ''} Waiting to Pack!
+                </p>
+                <p className="text-xs text-amber-800">
+                  Auto-syncing live every 5s — pack now to notify distributors for farm pickup.
+                </p>
+              </div>
+            </div>
+            <button
+              onClick={() => setActiveTab('orders')}
+              className="bg-amber-600 hover:bg-amber-700 text-white px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap shadow"
+            >
+              View & Pack Orders ({pendingPackCount})
+            </button>
+          </motion.div>
+        )}
+
         {/* Navigation Tabs */}
         <div className="flex gap-2 overflow-x-auto pb-2 mb-6 scrollbar-none">
           {[
             { id: 'overview', label: '📊 Farm Overview' },
+            { id: 'orders', label: '📦 Orders & Dispatch', badge: pendingPackCount },
             { id: 'crops', label: '🌾 My Crops & Yield AI' },
             { id: 'ndvi', label: '🛰️ Satellite NDVI Index' },
             { id: 'recommendations', label: '✨ AI Crop Advisory' },
-            { id: 'orders', label: '📦 Orders & Dispatch' },
           ].map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id as any)}
-              className={`px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all ${
+              className={`px-5 py-2.5 rounded-2xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all flex items-center gap-2 ${
                 activeTab === tab.id
                   ? 'bg-green-700 text-white shadow-lg shadow-green-700/30'
                   : 'bg-white text-gray-700 hover:bg-gray-100 border border-gray-200'
               }`}
             >
-              {tab.label}
+              <span>{tab.label}</span>
+              {tab.badge ? (
+                <span className="px-2 py-0.5 text-[11px] font-black rounded-full bg-red-500 text-white">
+                  {tab.badge}
+                </span>
+              ) : null}
             </button>
           ))}
         </div>
@@ -1071,15 +1121,15 @@ export default function FarmerDashboard() {
                 <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
                   <ShoppingCart className="h-6 w-6 text-blue-600" />
                   Incoming Marketplace Orders
-                  {orders.filter(o => o.status === 'PAID').length > 0 && (
+                  {pendingPackCount > 0 && (
                     <span className="ml-1 px-2.5 py-0.5 text-xs font-bold bg-amber-100 text-amber-800 rounded-full">
-                      {orders.filter(o => o.status === 'PAID').length} to pack
+                      {pendingPackCount} to pack
                     </span>
                   )}
                 </h2>
                 <p className="text-xs text-emerald-700 flex items-center gap-1.5 mt-1 font-medium">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  Live synced every 12s — pack paid orders to notify distributors for pickup
+                  Live synced every 5s — pack paid orders to notify distributors for pickup
                 </p>
               </div>
               <button

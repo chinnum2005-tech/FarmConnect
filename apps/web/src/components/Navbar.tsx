@@ -1,4 +1,4 @@
-import { Leaf, User, Menu, X, LogOut, Moon, Sun, Shield, Camera } from 'lucide-react';
+import { Leaf, User, Menu, X, LogOut, Moon, Sun, Shield, Camera, Package } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useTheme } from '../contexts/ThemeContext';
@@ -93,6 +93,16 @@ export default function Navbar({ user: propUser, onLogout: propLogout }: NavbarP
               >
                 <Shield className="flex-shrink-0 h-4 w-4" />
                 <span className="hidden xl:inline whitespace-nowrap">Blockchain</span>
+              </Link>
+            )}
+
+            {isLoggedIn && (currentUser?.role === 'CONSUMER' || location.pathname === '/marketplace') && (
+              <Link
+                to="/marketplace?orders=open"
+                className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 rounded-xl transition-colors font-semibold text-sm border border-emerald-200 dark:border-emerald-800 whitespace-nowrap"
+              >
+                <Package className="flex-shrink-0 h-4 w-4" />
+                <span className="whitespace-nowrap">My Orders</span>
               </Link>
             )}
 
@@ -199,7 +209,17 @@ export default function Navbar({ user: propUser, onLogout: propLogout }: NavbarP
                   <Shield className="h-4 w-4 text-purple-600" /> Blockchain Explorer
                 </Link>
               )}
-              {isLoggedIn && (currentUser?.role === 'FARMER' || currentUser?.role === 'ADMIN') && (
+              {isLoggedIn && (currentUser?.role === 'CONSUMER' || location.pathname === '/marketplace') && (
+              <Link
+                to="/marketplace?orders=open"
+                className="flex items-center gap-1.5 px-3 py-2 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 rounded-xl transition-colors font-semibold text-sm border border-emerald-200 dark:border-emerald-800 whitespace-nowrap"
+              >
+                <Package className="flex-shrink-0 h-4 w-4" />
+                <span className="whitespace-nowrap">My Orders</span>
+              </Link>
+            )}
+
+            {isLoggedIn && (currentUser?.role === 'FARMER' || currentUser?.role === 'ADMIN') && (
                 <Link to="/gallery" className="flex items-center gap-2 px-3 py-2.5 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 rounded-xl font-medium" onClick={() => setIsOpen(false)}>
                   <Camera className="h-4 w-4 text-emerald-600" /> Farm Gallery
                 </Link>

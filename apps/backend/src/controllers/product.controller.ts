@@ -201,27 +201,81 @@ export const getAllProducts = async (req: AuthRequest, res: Response) => {
       }
     });
 
-    // Format products for marketplace
-    const formattedProducts = products.map(product => {
-      const farmerFirstName = product.crop?.farm?.user?.firstName || 'Local';
-      const farmerLastName = product.crop?.farm?.user?.lastName || 'Farmer';
-      const resolvedImageUrl = product.imageUrl || product.crop?.imageUrl || null;
+    // Group products across multiple farmers by normalized crop/product name
+    // so e.g. Farmer 1 (100kg) + Farmer 2 (80kg) pool into 180kg combined availability.
+    const grouped = new Map<string, any[]>();
+    for (const product of products) {
+      const key = (product.name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key)!.push(product);
+    }
+
+    const formattedProducts = Array.from(grouped.values()).map((group) => {
+      // Prefer in-stock listings first, then lowest price
+      const sorted = [...group].sort((a, b) => {
+        const aInStock = (a.quantity || 0) > 0 ? 0 : 1;
+        const bInStock = (b.quantity || 0) > 0 ? 0 : 1;
+        if (aInStock !== bInStock) return aInStock - bInStock;
+        if ((a.price || 0) !== (b.price || 0)) return (a.price || 0) - (b.price || 0);
+        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      });
+
+      const primary = sorted[0];
+      const totalAvailable = parseFloat(
+        group.reduce((sum, p) => sum + Math.max(0, Number(p.quantity) || 0), 0).toFixed(2)
+      );
+
+      // Prefer a real farmer camera photo if any supplier uploaded one
+      const livePhotoProd = group.find((p) => {
+        const img = p.imageUrl || p.crop?.imageUrl || '';
+        return typeof img === 'string' && img.startsWith('data:image/');
+      });
+      const resolvedImageUrl =
+        (livePhotoProd ? (livePhotoProd.imageUrl || livePhotoProd.crop?.imageUrl) : null) ||
+        primary.imageUrl ||
+        primary.crop?.imageUrl ||
+        null;
+
+      const distinctFarmIds = new Set(
+        group.map((p) => p.crop?.farm?.id || p.crop?.farm?.userId || p.id)
+      );
+      const farmCount = distinctFarmIds.size;
+      const farmerFirstName = primary.crop?.farm?.user?.firstName || 'Local';
+      const farmerLastName = primary.crop?.farm?.user?.lastName || 'Farmer';
+      const displayFarmName = farmCount > 1
+        ? `${farmCount} Verified Farms`
+        : `${farmerFirstName} ${farmerLastName}'s Farm`;
+
+      const latestUpdated = group.reduce((latest, p) => {
+        const t = new Date(p.updatedAt).getTime();
+        return t > latest ? t : latest;
+      }, 0);
+
       return {
-        id: product.id,
-        cropId: product.cropId,
-        name: product.name,
-        farmName: `${farmerFirstName} ${farmerLastName}'s Farm`,
-        price: product.price,
+        id: primary.id,
+        cropId: primary.cropId,
+        name: primary.name,
+        farmName: displayFarmName,
+        farmCount,
+        price: primary.price,
         unit: `1 kg`,
-        availableQuantity: product.quantity,
-        rating: product.rating,
-        image: resolvedImageUrl || getEmojiForCrop(product.crop?.type || 'OTHER', product.name),
+        availableQuantity: totalAvailable,
+        isLowStock: totalAvailable > 0 && totalAvailable < 5,
+        isOutOfStock: totalAvailable <= 0,
+        rating: primary.rating,
+        image: resolvedImageUrl || getEmojiForCrop(primary.crop?.type || 'OTHER', primary.name),
         imageUrl: resolvedImageUrl,
-        certified: product.crop?.farm?.certification ? true : false,
-        location: product.storageLocation || 'Available now',
-        cropType: product.crop?.type || 'OTHER',
-        batchNumber: product.batchNumber,
-        updatedAt: product.updatedAt,
+        certified: group.some((p) => Boolean(p.crop?.farm?.certification)),
+        location: farmCount > 1 ? 'Multiple Farms' : (primary.storageLocation || 'Available now'),
+        cropType: primary.crop?.type || 'OTHER',
+        batchNumber: primary.batchNumber,
+        updatedAt: new Date(latestUpdated || Date.now()).toISOString(),
+        suppliers: sorted.map((p) => ({
+          productId: p.id,
+          farmName: p.crop?.farm?.name || `${p.crop?.farm?.user?.firstName || 'Local'}'s Farm`,
+          price: p.price,
+          availableQuantity: Math.max(0, Number(p.quantity) || 0),
+        })),
       };
     });
 
