@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -61,6 +61,7 @@ export default function Marketplace() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [cardQuantities, setCardQuantities] = useState<Record<string, number>>({});
+  const productsInFlightRef = useRef(false);
 
   const getCardQty = (productId: string) => cardQuantities[productId] || 1;
   const setCardQty = (product: Product, nextQty: number) => {
@@ -119,7 +120,19 @@ export default function Marketplace() {
   };
 
   useEffect(() => {
-    loadProducts();
+    // Hydrate instantly from sessionStorage cache so returning consumers see products immediately
+    try {
+      const cached = sessionStorage.getItem('agrotrace_products_cache');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setProducts(parsed);
+          setLoading(false);
+        }
+      }
+    } catch {}
+
+    loadProducts(false);
     if (localStorage.getItem('token')) {
       loadMyOrders(true);
     }
@@ -128,10 +141,10 @@ export default function Marketplace() {
       setShowMyOrdersModal(true);
       loadMyOrders();
     }
-    // Auto-sync marketplace every 5s so new farmer harvests & camera photos appear live
+    // Poll every 20s (avoids piling up requests on slow/free-tier backends)
     const interval = setInterval(() => {
       loadProducts(true);
-    }, 5000);
+    }, 20000);
     const onFocus = () => {
       loadProducts(true);
       if (localStorage.getItem('token')) loadMyOrders(true);
@@ -151,34 +164,43 @@ export default function Marketplace() {
     };
   }, []);
 
-  // Auto-poll consumer orders & shipment tracking every 5s while My Orders modal is open
+  // Auto-poll consumer orders & shipment tracking every 8s while My Orders modal is open
   useEffect(() => {
     if (!showMyOrdersModal) return;
     loadMyOrders(true);
-    const interval = setInterval(() => loadMyOrders(true), 5000);
+    const interval = setInterval(() => loadMyOrders(true), 8000);
     return () => clearInterval(interval);
   }, [showMyOrdersModal]);
 
   const loadProducts = async (silent = false) => {
+    // Prevent overlapping requests if a slow network response is still in flight
+    if (productsInFlightRef.current) return;
+    productsInFlightRef.current = true;
     try {
-      if (!silent) setLoading(true);
+      const hasCached = products.length > 0 || Boolean(sessionStorage.getItem('agrotrace_products_cache'));
+      if (!silent && !hasCached) setLoading(true);
       else setIsRefreshing(true);
       const response = await productService.getAllProducts();
       if (response.success && response.data) {
         setProducts(response.data);
         setLastSyncedAt(new Date());
-      } else if (!silent) {
+        try {
+          sessionStorage.setItem('agrotrace_products_cache', JSON.stringify(response.data));
+        } catch {}
+      } else if (!silent && !hasCached) {
         showToast('Failed to load products. Please try again.', 'error');
         setProducts([]);
       }
     } catch (error) {
       if (!silent) {
         console.error('Failed to load products:', error);
-        showToast('Error connecting to server. Products unavailable.', 'error');
-        setProducts([]);
+        if (products.length === 0) {
+          showToast('Error connecting to server. Products unavailable.', 'error');
+        }
       }
     } finally {
-      if (!silent) setLoading(false);
+      productsInFlightRef.current = false;
+      setLoading(false);
       setIsRefreshing(false);
     }
   };

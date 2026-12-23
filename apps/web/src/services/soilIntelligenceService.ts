@@ -20,11 +20,31 @@ export interface SoilIntelligenceResult {
   isRealData: boolean;
 }
 
+const SOIL_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const SOIL_RATE_LIMIT_BACKOFF_MS = 30 * 60 * 1000; // 30 minutes backoff on 429
+const _memoryCache = new Map<string, { data: SoilIntelligenceResult; expiresAt: number }>();
+let _isricRateLimitedUntil = 0;
+
 export const soilIntelligenceService = {
   /**
-   * Ingests soil properties from ISRIC SoilGrids & Open-Meteo for given coordinates
+   * Ingests soil properties from ISRIC SoilGrids & Open-Meteo for given coordinates (cached to prevent 429 rate limits)
    */
   async fetchSoilData(lat: number, lng: number): Promise<SoilIntelligenceResult> {
+    const cacheKey = `soil:${lat.toFixed(2)}:${lng.toFixed(2)}`;
+    const mem = _memoryCache.get(cacheKey);
+    if (mem && Date.now() < mem.expiresAt) return mem.data;
+
+    try {
+      const raw = localStorage.getItem(cacheKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.expiresAt > Date.now() && parsed?.data) {
+          _memoryCache.set(cacheKey, parsed);
+          return parsed.data;
+        }
+      }
+    } catch {}
+
     let ph = 6.8;
     let nitrogen = 45;
     let soc = 180;
@@ -35,38 +55,42 @@ export const soilIntelligenceService = {
     let soilMoisture = 32;
     let soilTemp = 24;
 
-    // 1. Fetch ISRIC SoilGrids 2.0 (Global Digital Soil Mapping)
-    try {
-      const isricUrl = `https://rest.isric.org/soilgrids/v2.0/properties/query?lon=${lng}&lat=${lat}&property=phh2o&property=nitrogen&property=soc&property=clay&property=sand&property=silt&depth=0-5cm&value=mean`;
-      const isricRes = await fetch(isricUrl, { headers: { Accept: 'application/json' } });
-      
-      if (isricRes.ok) {
-        const data = await isricRes.json();
-        const layers = data?.properties?.layers || [];
-        
-        const getLayerVal = (layerName: string) => {
-          const l = layers.find((layer: any) => layer.name === layerName);
-          return l?.depths?.[0]?.values?.mean;
-        };
+    // 1. Fetch ISRIC SoilGrids 2.0 (skip temporarily if rate-limited by 429)
+    if (Date.now() > _isricRateLimitedUntil) {
+      try {
+        const isricUrl = `https://rest.isric.org/soilgrids/v2.0/properties/query?lon=${lng}&lat=${lat}&property=phh2o&property=nitrogen&property=soc&property=clay&property=sand&property=silt&depth=0-5cm&value=mean`;
+        const isricRes = await fetch(isricUrl, { headers: { Accept: 'application/json' } });
 
-        const rawPh = getLayerVal('phh2o');
-        const rawN = getLayerVal('nitrogen');
-        const rawSoc = getLayerVal('soc');
-        const rawClay = getLayerVal('clay');
-        const rawSand = getLayerVal('sand');
-        const rawSilt = getLayerVal('silt');
+        if (isricRes.status === 429) {
+          _isricRateLimitedUntil = Date.now() + SOIL_RATE_LIMIT_BACKOFF_MS;
+        } else if (isricRes.ok) {
+          const data = await isricRes.json();
+          const layers = data?.properties?.layers || [];
 
-        if (rawPh !== undefined && rawPh !== null) ph = Number((rawPh / 10).toFixed(1));
-        if (rawN !== undefined && rawN !== null) nitrogen = Math.max(10, Math.round(rawN / 10)); // cg/kg to mg/kg
-        if (rawSoc !== undefined && rawSoc !== null) soc = rawSoc;
-        if (rawClay !== undefined && rawClay !== null) clay = rawClay;
-        if (rawSand !== undefined && rawSand !== null) sand = rawSand;
-        if (rawSilt !== undefined && rawSilt !== null) silt = rawSilt;
+          const getLayerVal = (layerName: string) => {
+            const l = layers.find((layer: any) => layer.name === layerName);
+            return l?.depths?.[0]?.values?.mean;
+          };
 
-        isRealData = true;
+          const rawPh = getLayerVal('phh2o');
+          const rawN = getLayerVal('nitrogen');
+          const rawSoc = getLayerVal('soc');
+          const rawClay = getLayerVal('clay');
+          const rawSand = getLayerVal('sand');
+          const rawSilt = getLayerVal('silt');
+
+          if (rawPh !== undefined && rawPh !== null) ph = Number((rawPh / 10).toFixed(1));
+          if (rawN !== undefined && rawN !== null) nitrogen = Math.max(10, Math.round(rawN / 10)); // cg/kg to mg/kg
+          if (rawSoc !== undefined && rawSoc !== null) soc = rawSoc;
+          if (rawClay !== undefined && rawClay !== null) clay = rawClay;
+          if (rawSand !== undefined && rawSand !== null) sand = rawSand;
+          if (rawSilt !== undefined && rawSilt !== null) silt = rawSilt;
+
+          isRealData = true;
+        }
+      } catch (err) {
+        console.warn('ISRIC SoilGrids fetch note (falling back to pedological model):', err);
       }
-    } catch (err) {
-      console.warn('ISRIC SoilGrids fetch note (falling back to pedological model):', err);
     }
 
     // 2. Fetch Live Soil Moisture & Surface Temperature from Open-Meteo
@@ -115,7 +139,7 @@ export const soilIntelligenceService = {
       soilType = 'Acidic Red / Laterite Soil';
     }
 
-    return {
+    const result: SoilIntelligenceResult = {
       N: nitrogen,
       P: estimatedP,
       K: estimatedK,
@@ -130,5 +154,13 @@ export const soilIntelligenceService = {
       source: isRealData ? 'ISRIC SoilGrids 2.0 (World Soil Info) + Open-Meteo' : 'Regional Agronomic Model + Open-Meteo',
       isRealData,
     };
+
+    const entry = { data: result, expiresAt: Date.now() + SOIL_CACHE_TTL_MS };
+    _memoryCache.set(cacheKey, entry);
+    try {
+      localStorage.setItem(cacheKey, JSON.stringify(entry));
+    } catch {}
+
+    return result;
   }
 };

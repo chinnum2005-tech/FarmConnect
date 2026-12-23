@@ -119,10 +119,12 @@ export async function ensureProductForHarvestedCrop(
         patch.imageUrl = resolvedImageUrl;
       }
       if (Object.keys(patch).length > 0) {
-        return await prisma.product.update({
+        const updated = await prisma.product.update({
           where: { id: existing.id },
           data: patch,
         });
+        invalidateProductsCache();
+        return updated;
       }
       return existing;
     }
@@ -153,6 +155,7 @@ export async function ensureProductForHarvestedCrop(
       }
     });
 
+    invalidateProductsCache();
     return product;
   } catch (err: any) {
     console.error(`Failed to auto-provision product for crop ${cropId}:`, err);
@@ -160,45 +163,85 @@ export async function ensureProductForHarvestedCrop(
   }
 }
 
+// Short-TTL in-memory cache for consumer marketplace listing (invalidated on product creation/sync)
+let _productsCache: { data: any[]; expiresAt: number } | null = null;
+const PRODUCTS_CACHE_TTL_MS = 10_000;
+
+export function invalidateProductsCache() {
+  _productsCache = null;
+}
+
 // Get all products (for consumer marketplace)
 export const getAllProducts = async (req: AuthRequest, res: Response) => {
   try {
-    // 1. Auto-sync: Find any crops with growthStage: 'HARVESTED' that do not have an active Product
-    const harvestedCrops = await prisma.crop.findMany({
-      where: {
-        growthStage: 'HARVESTED',
-      },
-      select: { id: true }
-    });
-
-    for (const crop of harvestedCrops) {
-      await ensureProductForHarvestedCrop(crop.id);
+    // Serve fast from short-TTL cache unless caller explicitly requests fresh bypass
+    if (req.query.fresh !== 'true' && _productsCache && Date.now() < _productsCache.expiresAt) {
+      return res.json({
+        success: true,
+        data: _productsCache.data,
+      });
     }
 
-    // 2. Fetch all active products
+    // 1. Auto-sync ONLY harvested crops that do NOT yet have an active Product (eliminates N+1 loop!)
+    const unsyncedHarvestedCrops = await prisma.crop.findMany({
+      where: {
+        growthStage: 'HARVESTED',
+        products: {
+          none: {
+            status: 'ACTIVE',
+          },
+        },
+      },
+      select: { id: true },
+    });
+
+    if (unsyncedHarvestedCrops.length > 0) {
+      await Promise.all(
+        unsyncedHarvestedCrops.map((crop) => ensureProductForHarvestedCrop(crop.id))
+      );
+    }
+
+    // 2. Fetch all active products with minimal projection (avoids loading unused user/farm fields)
     const products = await prisma.product.findMany({
       where: {
         status: 'ACTIVE',
       },
-      include: {
+      select: {
+        id: true,
+        name: true,
+        cropId: true,
+        quantity: true,
+        price: true,
+        rating: true,
+        batchNumber: true,
+        storageLocation: true,
+        imageUrl: true,
+        createdAt: true,
+        updatedAt: true,
         crop: {
-          include: {
+          select: {
+            type: true,
+            imageUrl: true,
             farm: {
-              include: {
+              select: {
+                id: true,
+                name: true,
+                userId: true,
+                certification: true,
                 user: {
                   select: {
                     firstName: true,
                     lastName: true,
-                  }
-                }
-              }
-            }
-          }
-        }
+                  },
+                },
+              },
+            },
+          },
+        },
       },
       orderBy: {
-        createdAt: 'desc'
-      }
+        createdAt: 'desc',
+      },
     });
 
     // Group products across multiple farmers by normalized crop/product name
@@ -285,6 +328,12 @@ export const getAllProducts = async (req: AuthRequest, res: Response) => {
       return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
     });
 
+    // Cache formatted marketplace payload for 10s so concurrent consumer loads return instantly
+    _productsCache = {
+      data: formattedProducts,
+      expiresAt: Date.now() + PRODUCTS_CACHE_TTL_MS,
+    };
+
     res.json({
       success: true,
       data: formattedProducts,
@@ -349,6 +398,8 @@ export const createProduct = async (req: AuthRequest, res: Response) => {
         crop: true
       }
     });
+
+    invalidateProductsCache();
 
     res.status(201).json({
       success: true,
