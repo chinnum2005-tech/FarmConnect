@@ -4,7 +4,7 @@ import { motion } from 'framer-motion';
 import MacDock, { DockItem } from '../components/ui/MacDock';
 import { 
   Users, Package, TrendingUp, DollarSign, Activity, BarChart3, 
-  PieChart, MapPin, ShoppingCart, Eye, Bell, Search, Filter, Settings, LogOut, AlertCircle
+  PieChart, MapPin, ShoppingCart, Eye, Bell, Search, Filter, Settings, LogOut, AlertCircle, Shield
 } from 'lucide-react';
 import { 
   AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer,
@@ -77,6 +77,7 @@ export default function AdminDashboard() {
     { id: 'products',  icon: Package,    label: 'Products',                    gradient: 'linear-gradient(135deg,#f59e0b,#d97706)',   onClick: () => window.location.href='/admin/products' },
     { id: 'analytics', icon: PieChart,   label: 'Analytics',                   gradient: 'linear-gradient(135deg,#8b5cf6,#6d28d9)',   onClick: () => window.location.href='/admin/analytics' },
     { id: 'verify',    icon: Eye,        label: 'Verifications',               gradient: 'linear-gradient(135deg,#ec4899,#be185d)',   onClick: () => window.location.href='/admin/verifications' },
+    { id: 'blockchain',icon: Shield,     label: 'Blockchain Ledger',           gradient: 'linear-gradient(135deg,#6366f1,#4338ca)',   onClick: () => window.location.href='/blockchain' },
     { id: 'settings',  icon: Settings,   label: 'Settings',                    gradient: 'linear-gradient(135deg,#64748b,#334155)',   onClick: () => window.location.href='/admin/settings' },
     { id: 'logout',    icon: LogOut,     label: 'Logout',                      gradient: 'linear-gradient(135deg,#ef4444,#b91c1c)',   onClick: () => { localStorage.removeItem('token'); localStorage.removeItem('user'); sessionStorage.clear(); window.location.href='/login'; } },
   ];

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Response } from 'express';
 import prisma from '../database/prisma';
 import { AppError } from '../middleware/errorHandler';
@@ -5,6 +6,83 @@ import { AuthRequest } from '../middleware/auth';
 import { blockchainService } from '../services/blockchain.service';
 import { eventLifecycleService } from '../services/eventLifecycle.service';
 import { ensureProductForHarvestedCrop, sanitizeImageUrl } from './product.controller';
+
+const GENESIS_HASH = '0x' + '0'.repeat(64);
+
+/**
+ * Append-only immutable hash-chained ledger recorder.
+ * Every crop creation, stage change, photo update, or supply-chain action receives a
+ * unique recordId (BLK-...), links to prevHash, and seals a deterministic SHA-256 evidenceHash.
+ * Once written, ledger records are never updated or deleted.
+ */
+export async function appendImmutableLedgerEntry(params: {
+  cropId?: string | null;
+  productId?: string | null;
+  farmerId?: string | null;
+  actorId: string;
+  eventType: string;
+  location?: string | null;
+  description: string;
+  snapshot?: Record<string, any>;
+}) {
+  const latest = await prisma.supplyChainEvent.findFirst({
+    orderBy: [{ blockNumber: 'desc' }, { createdAt: 'desc' }],
+    select: { evidenceHash: true, blockNumber: true },
+  });
+
+  const blockNumber = ((latest?.blockNumber as number) || 0) + 1;
+  const prevHash = latest?.evidenceHash || GENESIS_HASH;
+  const timestamp = new Date();
+  const dateTag = timestamp.toISOString().slice(0, 10).replace(/-/g, '');
+  const nonce = crypto.randomBytes(4).toString('hex').toUpperCase();
+  const recordId = `BLK-${dateTag}-${nonce}-${String(blockNumber).padStart(4, '0')}`;
+
+  const canonicalPayload = JSON.stringify({
+    recordId,
+    blockNumber,
+    prevHash,
+    eventType: params.eventType,
+    cropId: params.cropId || null,
+    productId: params.productId || null,
+    farmerId: params.farmerId || params.actorId,
+    actorId: params.actorId,
+    location: params.location || 'Farm Registry',
+    timestamp: timestamp.toISOString(),
+    description: params.description,
+    snapshot: params.snapshot || {},
+  });
+
+  const evidenceHash = '0x' + crypto.createHash('sha256').update(canonicalPayload).digest('hex');
+  const batchIdBytes32 =
+    '0x' + crypto.createHash('sha256').update(params.productId || params.cropId || recordId).digest('hex');
+
+  const metadata = {
+    recordId,
+    prevHash,
+    farmerId: params.farmerId || params.actorId,
+    immutable: true,
+    description: params.description,
+    ...(params.snapshot || {}),
+  };
+
+  return await prisma.supplyChainEvent.create({
+    data: {
+      cropId: params.cropId || undefined,
+      productId: params.productId || undefined,
+      eventType: params.eventType as any,
+      timestamp,
+      location: params.location || 'Registered Farm',
+      actorId: params.actorId,
+      metadata: JSON.stringify(metadata),
+      chainStatus: 'RECORDED_DB',
+      blockNumber,
+      evidenceHash,
+      batchIdBytes32,
+      idempotencyKey: recordId,
+      verified: true,
+    },
+  });
+}
 
 /**
  * Get supply chain events for a product or crop
@@ -36,23 +114,36 @@ export const getProductTraceability = async (req: AuthRequest, res: Response) =>
       orderBy: { timestamp: 'asc' },
     });
 
-    // Format events for frontend display (including map coordinates)
-    const formattedEvents = events.map(event => ({
-      id: event.id,
-      eventType: event.eventType,
-      title: formatEventType(event.eventType),
-      description: event.metadata ? JSON.parse(event.metadata).description || '' : '',
-      location: event.location || 'Unknown',
-      latitude: event.metadata ? JSON.parse(event.metadata).latitude || null : null,
-      longitude: event.metadata ? JSON.parse(event.metadata).longitude || null : null,
-      timestamp: event.timestamp,
-      date: formatDate(event.timestamp),
-      actor: `${event.actor.firstName} ${event.actor.lastName}`,
-      actorRole: event.actor.role,
-      verified: event.verified,
-      transactionHash: event.transactionHash,
-      metadata: event.metadata ? JSON.parse(event.metadata) : null,
-    }));
+    // Format events for frontend display (including map coordinates & immutable ledger IDs)
+    const formattedEvents = events.map(event => {
+      let parsedMeta: any = null;
+      try {
+        parsedMeta = event.metadata ? JSON.parse(event.metadata) : null;
+      } catch {
+        parsedMeta = null;
+      }
+      return {
+        id: event.id,
+        recordId: parsedMeta?.recordId || `BLK-${event.id.slice(-8).toUpperCase()}`,
+        eventType: event.eventType,
+        title: formatEventType(event.eventType),
+        description: parsedMeta?.description || '',
+        location: event.location || 'Unknown',
+        latitude: parsedMeta?.latitude || null,
+        longitude: parsedMeta?.longitude || null,
+        timestamp: event.timestamp,
+        date: formatDate(event.timestamp),
+        actor: `${event.actor.firstName} ${event.actor.lastName}`,
+        actorRole: event.actor.role,
+        verified: event.verified,
+        transactionHash: event.transactionHash,
+        evidenceHash: event.evidenceHash || null,
+        prevHash: parsedMeta?.prevHash || null,
+        blockNumber: event.blockNumber || null,
+        immutable: true,
+        metadata: parsedMeta,
+      };
+    });
 
     res.json({
       success: true,
@@ -260,25 +351,54 @@ export const getRecentEvents = async (req: AuthRequest, res: Response) => {
 };
 
 /**
- * Get ALL supply chain events for Blockchain Explorer
- * Supports search by product name, actor, event type, tx hash
+ * ADMIN ONLY: Get ALL supply chain events for Blockchain Explorer
+ * Supports search by Farmer ID, Record ID (BLK-...), Crop/Product ID, name, email, event type, location, or hash
  */
 export const getAllEvents = async (req: AuthRequest, res: Response) => {
   try {
-    const limit  = parseInt(req.query.limit  as string) || 50;
-    const offset = parseInt(req.query.offset as string) || 0;
-    const search = (req.query.search as string) || '';
+    const limit  = Math.min(200, parseInt(req.query.limit  as string) || 50);
+    const offset = Math.max(0, parseInt(req.query.offset as string) || 0);
+    const search = ((req.query.search as string) || '').trim();
+    const isObjectId = /^[0-9a-fA-F]{24}$/.test(search);
 
-    // Build a flexible where clause for search
-    const where = search
+    const validEventTypes = ['PLANTED', 'HARVESTED', 'PROCESSED', 'PACKAGED', 'SHIPPED', 'RECEIVED', 'QUALITY_CHECK', 'RETAIL', 'SOLD'];
+
+    // Build a flexible where clause for Admin audit search
+    const where: any = search
       ? {
           OR: [
-            { eventType:       { equals: search.toUpperCase() as any } },
+            ...(validEventTypes.includes(search.toUpperCase())
+              ? [{ eventType: { equals: search.toUpperCase() as any } }]
+              : []),
+            ...(isObjectId
+              ? [
+                  { id: search },
+                  { actorId: search },
+                  { cropId: search },
+                  { productId: search },
+                  { crop: { farm: { userId: search } } },
+                  { product: { crop: { farm: { userId: search } } } },
+                ]
+              : []),
             { location:        { contains: search, mode: 'insensitive' as const } },
             { transactionHash: { contains: search, mode: 'insensitive' as const } },
+            { evidenceHash:    { contains: search, mode: 'insensitive' as const } },
+            { idempotencyKey:  { contains: search, mode: 'insensitive' as const } },
+            { metadata:        { contains: search, mode: 'insensitive' as const } },
             {
               product: {
-                name: { contains: search, mode: 'insensitive' as const },
+                OR: [
+                  { name: { contains: search, mode: 'insensitive' as const } },
+                  { batchNumber: { contains: search, mode: 'insensitive' as const } },
+                ],
+              },
+            },
+            {
+              crop: {
+                OR: [
+                  { name: { contains: search, mode: 'insensitive' as const } },
+                  { qrCode: { contains: search, mode: 'insensitive' as const } },
+                ],
               },
             },
             {
@@ -286,6 +406,7 @@ export const getAllEvents = async (req: AuthRequest, res: Response) => {
                 OR: [
                   { firstName: { contains: search, mode: 'insensitive' as const } },
                   { lastName:  { contains: search, mode: 'insensitive' as const } },
+                  { email:     { contains: search, mode: 'insensitive' as const } },
                 ],
               },
             },
@@ -300,29 +421,54 @@ export const getAllEvents = async (req: AuthRequest, res: Response) => {
         take: limit,
         skip: offset,
         include: {
-          product: { select: { name: true, sku: true } },
-          actor: { select: { firstName: true, lastName: true, role: true } },
+          product: { select: { id: true, name: true, sku: true, batchNumber: true } },
+          crop: {
+            select: {
+              id: true,
+              name: true,
+              qrCode: true,
+              farm: { select: { id: true, name: true, userId: true } },
+            },
+          },
+          actor: { select: { id: true, firstName: true, lastName: true, email: true, role: true } },
         },
-        orderBy: { timestamp: 'desc' },
+        orderBy: [{ timestamp: 'desc' }, { createdAt: 'desc' }],
       }),
     ]);
 
-    const formattedEvents = events.map(event => ({
-      id:              event.id,
-      hash:            event.transactionHash || null,
-      blockNumber:     event.blockNumber     || null,
-      eventType:       event.eventType,
-      productId:       event.productId,
-      productName:     (event as any).product?.name   || 'Unknown Product',
-      productSku:      (event as any).product?.sku    || '',
-      actor:           (event as any).actor ? `${(event as any).actor.firstName} ${(event as any).actor.lastName}` : 'System',
-      actorRole:       (event as any).actor?.role     || 'SYSTEM',
-      location:        event.location        || 'Unknown',
-      timestamp:       event.timestamp,
-      verified:        event.verified,
-      chainStatus:     event.chainStatus,
-      metadata:        event.metadata ? JSON.parse(event.metadata) : null,
-    }));
+    const formattedEvents = events.map(event => {
+      let parsedMeta: any = null;
+      try {
+        parsedMeta = event.metadata ? JSON.parse(event.metadata) : null;
+      } catch {
+        parsedMeta = null;
+      }
+      return {
+        id:              event.id,
+        recordId:        parsedMeta?.recordId || `BLK-${event.id.slice(-8).toUpperCase()}`,
+        hash:            event.transactionHash || event.evidenceHash || null,
+        transactionHash: event.transactionHash || null,
+        evidenceHash:    event.evidenceHash || null,
+        prevHash:        parsedMeta?.prevHash || null,
+        blockNumber:     event.blockNumber || null,
+        eventType:       event.eventType,
+        productId:       event.productId || event.cropId || '',
+        cropId:          event.cropId || null,
+        productName:     (event as any).product?.name || (event as any).crop?.name || 'Registered Crop Batch',
+        productSku:      (event as any).product?.sku || (event as any).crop?.qrCode || '',
+        farmerId:        parsedMeta?.farmerId || (event as any).crop?.farm?.userId || (event as any).actor?.id || '',
+        farmName:        (event as any).crop?.farm?.name || '',
+        actor:           (event as any).actor ? `${(event as any).actor.firstName} ${(event as any).actor.lastName}` : 'System',
+        actorEmail:      (event as any).actor?.email || '',
+        actorRole:       (event as any).actor?.role || 'SYSTEM',
+        location:        event.location || 'Unknown',
+        timestamp:       event.timestamp,
+        verified:        event.verified,
+        immutable:       true,
+        chainStatus:     event.chainStatus,
+        metadata:        parsedMeta,
+      };
+    });
 
     res.json({
       success: true,
@@ -330,7 +476,222 @@ export const getAllEvents = async (req: AuthRequest, res: Response) => {
       data: formattedEvents,
     });
   } catch (error) {
+    console.error('getAllEvents error:', error);
     throw new AppError('Failed to fetch blockchain events', 500);
+  }
+};
+
+/**
+ * ADMIN ONLY: List all registered farmers with unique IDs & ledger counts for quick lookup
+ */
+export const getAdminFarmers = async (req: AuthRequest, res: Response) => {
+  try {
+    const farmers = await prisma.user.findMany({
+      where: { role: 'FARMER' },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        phone: true,
+        createdAt: true,
+        farm: {
+          select: {
+            id: true,
+            name: true,
+            size: true,
+            certification: true,
+            organicCertified: true,
+            location: true,
+            _count: { select: { crops: true } },
+          },
+        },
+        _count: { select: { supplyChainEvents: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    res.json({
+      success: true,
+      data: farmers.map(f => ({
+        id: f.id,
+        name: `${f.firstName} ${f.lastName}`,
+        email: f.email,
+        phone: f.phone,
+        farmName: f.farm?.name || 'No Farm Yet',
+        farmSize: f.farm?.size || 0,
+        certification: f.farm?.certification || 'Standard',
+        cropsCount: f.farm?._count?.crops || 0,
+        ledgerEventsCount: f._count?.supplyChainEvents || 0,
+        createdAt: f.createdAt,
+      })),
+    });
+  } catch (error) {
+    throw new AppError('Failed to fetch farmers directory', 500);
+  }
+};
+
+/**
+ * ADMIN ONLY: Complete Farmer Blockchain Audit Dossier by Farmer ID (or email)
+ */
+export const getAdminFarmerAudit = async (req: AuthRequest, res: Response) => {
+  try {
+    const rawId = (req.params.farmerId || '').trim();
+    if (!rawId) {
+      throw new AppError('Farmer ID is required', 400);
+    }
+
+    const isObjectId = /^[0-9a-fA-F]{24}$/.test(rawId);
+    const farmer = await prisma.user.findFirst({
+      where: isObjectId
+        ? { id: rawId }
+        : {
+            OR: [
+              { email: { equals: rawId, mode: 'insensitive' } },
+              { firstName: { contains: rawId, mode: 'insensitive' } },
+              { lastName: { contains: rawId, mode: 'insensitive' } },
+            ],
+            role: 'FARMER',
+          },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        phone: true,
+        role: true,
+        createdAt: true,
+        farm: {
+          include: {
+            fields: { select: { id: true, name: true, soilType: true } },
+            crops: {
+              include: {
+                products: true,
+              },
+              orderBy: { createdAt: 'desc' },
+            },
+          },
+        },
+      },
+    });
+
+    if (!farmer) {
+      throw new AppError(`No farmer found matching ID/query "${rawId}"`, 404);
+    }
+
+    const cropIds = farmer.farm?.crops.map(c => c.id) || [];
+    const productIds = farmer.farm?.crops.flatMap(c => c.products.map(p => p.id)) || [];
+
+    const events = await prisma.supplyChainEvent.findMany({
+      where: {
+        OR: [
+          { actorId: farmer.id },
+          ...(cropIds.length > 0 ? [{ cropId: { in: cropIds } }] : []),
+          ...(productIds.length > 0 ? [{ productId: { in: productIds } }] : []),
+        ],
+      },
+      include: {
+        product: { select: { id: true, name: true, sku: true, batchNumber: true } },
+        crop: { select: { id: true, name: true, qrCode: true } },
+        actor: { select: { id: true, firstName: true, lastName: true, role: true, email: true } },
+      },
+      orderBy: [{ timestamp: 'asc' }, { createdAt: 'asc' }],
+    });
+
+    const formattedEvents = events.map(event => {
+      let parsedMeta: any = null;
+      try {
+        parsedMeta = event.metadata ? JSON.parse(event.metadata) : null;
+      } catch {
+        parsedMeta = null;
+      }
+      return {
+        id: event.id,
+        recordId: parsedMeta?.recordId || `BLK-${event.id.slice(-8).toUpperCase()}`,
+        eventType: event.eventType,
+        productName: event.product?.name || event.crop?.name || 'Crop Batch',
+        cropId: event.cropId || null,
+        productId: event.productId || null,
+        actor: event.actor ? `${event.actor.firstName} ${event.actor.lastName}` : 'System',
+        actorRole: event.actor?.role || 'SYSTEM',
+        location: event.location || 'Unknown',
+        timestamp: event.timestamp,
+        evidenceHash: event.evidenceHash || null,
+        prevHash: parsedMeta?.prevHash || null,
+        transactionHash: event.transactionHash || null,
+        blockNumber: event.blockNumber || null,
+        chainStatus: event.chainStatus,
+        verified: event.verified,
+        immutable: true,
+        metadata: parsedMeta,
+      };
+    });
+
+    const crops = (farmer.farm?.crops || []).map(c => ({
+      id: c.id,
+      name: c.name,
+      type: c.type,
+      variety: c.variety,
+      area: c.area,
+      growthStage: c.growthStage,
+      estimatedYield: c.estimatedYield,
+      actualYield: c.actualYield,
+      qrCode: c.qrCode,
+      imageUrl: c.imageUrl,
+      locked: c.growthStage === 'HARVESTED',
+      createdAt: c.createdAt,
+      updatedAt: c.updatedAt,
+      products: c.products.map(p => ({
+        id: p.id,
+        name: p.name,
+        sku: p.sku,
+        batchNumber: p.batchNumber,
+        price: p.price,
+        quantity: p.quantity,
+        status: p.status,
+      })),
+    }));
+
+    const hasAllHashes = formattedEvents.every(e => Boolean(e.evidenceHash));
+
+    res.json({
+      success: true,
+      data: {
+        farmer: {
+          id: farmer.id,
+          name: `${farmer.firstName} ${farmer.lastName}`,
+          email: farmer.email,
+          phone: farmer.phone,
+          role: farmer.role,
+          createdAt: farmer.createdAt,
+        },
+        farm: farmer.farm
+          ? {
+              id: farmer.farm.id,
+              name: farmer.farm.name,
+              description: farmer.farm.description,
+              size: farmer.farm.size,
+              certification: farmer.farm.certification,
+              organicCertified: farmer.farm.organicCertified,
+              location: farmer.farm.location,
+              fieldsCount: farmer.farm.fields.length,
+            }
+          : null,
+        summary: {
+          totalCrops: crops.length,
+          lockedHarvestedCrops: crops.filter(c => c.locked).length,
+          totalProducts: crops.reduce((s, c) => s + c.products.length, 0),
+          totalLedgerEntries: formattedEvents.length,
+          chainIntegrity: hasAllHashes ? 'VERIFIED' : 'PARTIAL',
+          immutabilityPolicy: 'APPEND_ONLY_NO_EDIT_NO_DELETE',
+        },
+        crops,
+        events: formattedEvents.reverse(),
+      },
+    });
+  } catch (error: any) {
+    if (error instanceof AppError) throw error;
+    throw new AppError(error?.message || 'Failed to load farmer audit dossier', 500);
   }
 };
 

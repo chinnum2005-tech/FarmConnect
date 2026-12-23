@@ -119,7 +119,7 @@ function AppContent({
           <Route path="/trace/:productId" element={<ProductTracePro />} />
           <Route path="/map-demo" element={<MapDemo />} />
           <Route path="/chatbot" element={<Chatbot />} />
-          <Route path="/blockchain" element={<BlockchainExplorer />} />
+          <Route path="/blockchain" element={<ProtectedRoute allowedRoles={['ADMIN']}><BlockchainExplorer /></ProtectedRoute>} />
           <Route path="/weather" element={<WeatherIntelligence />} />
 
           {/* Authenticated pages */}

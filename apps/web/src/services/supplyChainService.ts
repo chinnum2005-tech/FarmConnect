@@ -43,8 +43,8 @@ export const supplyChainService = {
   },
 
   /**
-   * Get ALL events for the Blockchain Explorer
-   * Supports search, limit, and offset for pagination
+   * ADMIN ONLY: Get ALL events for the Blockchain Explorer
+   * Supports search by Farmer ID, Record ID, crop/product ID, email, name, or hash
    */
   getAllEvents: async (params?: { search?: string; limit?: number; offset?: number }) => {
     const query = new URLSearchParams();
@@ -53,6 +53,22 @@ export const supplyChainService = {
     if (params?.offset !== undefined) query.set('offset', String(params.offset));
     const response = await api.get(`/api/supply-chain/all?${query.toString()}`);
     return response.data; // { success, total, data[] }
+  },
+
+  /**
+   * ADMIN ONLY: List all registered farmers with unique IDs & ledger event counts
+   */
+  getAdminFarmers: async () => {
+    const response = await api.get('/api/supply-chain/admin/farmers');
+    return response.data;
+  },
+
+  /**
+   * ADMIN ONLY: Complete immutable audit dossier for a farmer by Farmer ID (or email)
+   */
+  getAdminFarmerAudit: async (farmerId: string) => {
+    const response = await api.get(`/api/supply-chain/admin/farmer/${encodeURIComponent(farmerId)}`);
+    return response.data;
   },
 
   /**

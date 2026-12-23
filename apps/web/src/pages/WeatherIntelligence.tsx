@@ -213,7 +213,9 @@ export default function WeatherIntelligence() {
   const dockItems: DockItem[] = [
     { id: 'market',    icon: Store,         label: 'Marketplace',               gradient: 'linear-gradient(135deg,#06b6d4,#0e7490)',  onClick: () => window.location.href='/marketplace' },
     { id: 'orders',    icon: ShoppingCart,  label: 'My Orders',                  gradient: 'linear-gradient(135deg,#f59e0b,#d97706)',  onClick: () => window.location.href='/marketplace' },
-    { id: 'blockchain',icon: Shield,        label: 'Blockchain',                gradient: 'linear-gradient(135deg,#8b5cf6,#6d28d9)',  onClick: () => window.location.href='/blockchain' },
+    ...(JSON.parse(localStorage.getItem('user') || '{}')?.role === 'ADMIN'
+      ? [{ id: 'blockchain', icon: Shield, label: 'Blockchain', gradient: 'linear-gradient(135deg,#8b5cf6,#6d28d9)', onClick: () => window.location.href='/blockchain' }]
+      : []),
     { id: 'chatbot',   icon: MessageCircle, label: 'AgroBot AI',                gradient: 'linear-gradient(135deg,#3b82f6,#1d4ed8)',  onClick: () => window.location.href='/chatbot' },
     { id: 'weather',   icon: Cloud,         label: 'Weather AI',  active: true, gradient: 'linear-gradient(135deg,#3b82f6,#1d4ed8)',  onClick: () => window.location.href='/weather' },
     { id: 'gallery',   icon: Camera,        label: 'Farm Gallery',              gradient: 'linear-gradient(135deg,#0ea5e9,#0369a1)',  onClick: () => window.location.href='/gallery' },

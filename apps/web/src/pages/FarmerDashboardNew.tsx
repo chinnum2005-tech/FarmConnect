@@ -468,7 +468,6 @@ export default function FarmerDashboard() {
     { id: 'crops',     icon: Package,      label: 'Crops',        active: activeTab === 'crops',    gradient: 'linear-gradient(135deg,#f59e0b,#d97706)',  onClick: () => setActiveTab('crops') },
     { id: 'ndvi',      icon: Satellite,    label: 'Satellite NDVI',active: activeTab === 'ndvi',    gradient: 'linear-gradient(135deg,#059669,#047857)',  onClick: () => setActiveTab('ndvi') },
     { id: 'advisory',  icon: Sparkles,     label: 'AI Advisory',  active: activeTab === 'recommendations', gradient: 'linear-gradient(135deg,#8b5cf6,#6d28d9)', onClick: () => setActiveTab('recommendations') },
-    { id: 'blockchain',icon: Shield,       label: 'Blockchain',                gradient: 'linear-gradient(135deg,#8b5cf6,#6d28d9)',  onClick: () => window.location.href='/blockchain' },
     { id: 'weather',   icon: Sun,          label: 'Weather AI',                gradient: 'linear-gradient(135deg,#3b82f6,#1d4ed8)',  onClick: () => window.location.href='/weather' },
     { id: 'market',    icon: Store,        label: 'Marketplace',               gradient: 'linear-gradient(135deg,#06b6d4,#0e7490)',  onClick: () => window.location.href='/marketplace' },
     { id: 'logout',    icon: LogOut,       label: 'Logout',                    gradient: 'linear-gradient(135deg,#ef4444,#b91c1c)',  onClick: () => { localStorage.removeItem('token'); localStorage.removeItem('user'); sessionStorage.clear(); window.location.href='/login'; } },

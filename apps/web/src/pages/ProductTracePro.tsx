@@ -4,9 +4,10 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { 
   ArrowLeft, CheckCircle, MapPin, Calendar, User, Truck, Package, Sprout, 
   ShoppingCart, Shield, Award, Clock, TrendingUp, BarChart3, QrCode,
-  Leaf, Thermometer, Droplets, Activity, ExternalLink, Play, AlertTriangle, AlertCircle, RefreshCw,
-  Store, MessageCircle, Camera, LogOut
+  Leaf, Thermometer, Droplets, Activity, ExternalLink, Play, Pause, SkipBack, SkipForward, RotateCcw, X, AlertTriangle, AlertCircle, RefreshCw,
+  Store, MessageCircle, Camera, LogOut, Download
 } from 'lucide-react';
+import jsPDF from 'jspdf';
 import MacDock, { DockItem } from '../components/ui/MacDock';
 import { verifyService, supplyChainService } from '../services';
 import SupplyChainMap from '../components/SupplyChainMap';
@@ -58,6 +59,12 @@ export default function ProductTracePro() {
   const [activeTab, setActiveTab] = useState<'timeline' | 'map' | 'analytics'>('timeline');
   const [error, setError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
+
+  // Interactive Journey Video Player state
+  const [showJourneyModal, setShowJourneyModal] = useState(false);
+  const [journeyIndex, setJourneyIndex] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [playSpeed, setPlaySpeed] = useState<1 | 2>(1);
   
   // Add Event Modal State
   const [showAddEventModal, setShowAddEventModal] = useState(false);
@@ -96,6 +103,129 @@ export default function ProductTracePro() {
       setLoading(false);
     }
   }, [productId]);
+
+  // Auto-advance Interactive Journey Video slides
+  useEffect(() => {
+    if (!showJourneyModal || !isPlaying || events.length <= 1) return;
+    const ms = playSpeed === 2 ? 1800 : 3400;
+    const timer = setInterval(() => {
+      setJourneyIndex((prev) => {
+        if (prev + 1 >= events.length) {
+          setIsPlaying(false);
+          return prev;
+        }
+        return prev + 1;
+      });
+    }, ms);
+    return () => clearInterval(timer);
+  }, [showJourneyModal, isPlaying, playSpeed, events.length]);
+
+  const handleDownloadCertificate = () => {
+    const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+    const w = doc.internal.pageSize.getWidth();
+    const h = doc.internal.pageSize.getHeight();
+
+    // Header banner
+    doc.setFillColor(5, 150, 105);
+    doc.rect(0, 0, w, 96, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(22);
+    doc.text('AGROTRACE • FARMCONNECT', 40, 42);
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'normal');
+    doc.text('Certificate of Authenticity & Immutable Supply-Chain Provenance', 40, 66);
+
+    // Verification Seal
+    doc.setFillColor(236, 253, 245);
+    doc.setDrawColor(16, 185, 129);
+    doc.roundedRect(40, 116, w - 80, 128, 8, 8, 'FD');
+
+    doc.setTextColor(6, 95, 70);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(16);
+    doc.text(productInfo.name || 'Verified Agricultural Batch', 58, 146);
+
+    doc.setTextColor(31, 41, 55);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(10.5);
+    doc.text(`Farmer: ${productInfo.farmer || 'Registered Farmer'}`, 58, 170);
+    doc.text(`Farm: ${productInfo.farm || 'Verified Farm'}`, 58, 188);
+    doc.text(`Crop Type: ${productInfo.type || 'PRODUCE'}`, 58, 206);
+    doc.text(`Batch Number: ${productInfo.batchNumber || 'N/A'}`, 58, 224);
+
+    doc.text(`QR Identifier: ${productInfo.qrCode || productId || 'N/A'}`, 310, 170);
+    doc.text(`Journey Distance: ${productInfo.totalDistance} km`, 310, 188);
+    doc.text(`Cultivation Duration: ${productInfo.totalDays} days`, 310, 206);
+    doc.text(`Issued: ${new Date().toLocaleString()}`, 310, 224);
+
+    // Ledger section header
+    let y = 278;
+    doc.setTextColor(17, 24, 39);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.text(`Immutable Supply-Chain Event Ledger (${events.length} records)`, 40, y);
+    y += 18;
+
+    const list = events.length > 0 ? events : [];
+    if (list.length === 0) {
+      doc.setFont('helvetica', 'italic');
+      doc.setFontSize(10);
+      doc.setTextColor(107, 114, 128);
+      doc.text('No supply-chain events recorded yet for this batch.', 40, y + 10);
+    } else {
+      list.forEach((ev: any, idx: number) => {
+        if (y > h - 100) {
+          doc.addPage();
+          y = 50;
+        }
+        doc.setFillColor(idx % 2 === 0 ? 248 : 255, idx % 2 === 0 ? 250 : 255, idx % 2 === 0 ? 252 : 255);
+        doc.setDrawColor(226, 232, 240);
+        doc.roundedRect(40, y, w - 80, 62, 5, 5, 'FD');
+
+        const recId = ev.recordId || ev.metadata?.recordId || `BLK-${String(ev.id || idx).slice(-8).toUpperCase()}`;
+        const hashStr = ev.transactionHash || ev.evidenceHash || ev.metadata?.prevHash || 'Off-chain DB verified';
+
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.setTextColor(5, 150, 105);
+        doc.text(`${idx + 1}. ${ev.eventType}   |   ${recId}`, 52, y + 18);
+
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9.5);
+        doc.setTextColor(55, 65, 81);
+        doc.text(`Location: ${ev.location || 'Farm'}   •   Actor: ${ev.actor || 'Farmer'} (${ev.actorRole || 'FARMER'})   •   ${ev.date || new Date(ev.timestamp).toLocaleString()}`, 52, y + 35);
+
+        doc.setFont('courier', 'normal');
+        doc.setFontSize(8);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Hash: ${String(hashStr).slice(0, 74)}`, 52, y + 51);
+
+        y += 72;
+      });
+    }
+
+    // Footer
+    doc.setDrawColor(209, 213, 219);
+    doc.line(40, h - 58, w - 40, h - 58);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.setTextColor(107, 114, 128);
+    doc.text(
+      'This certificate reflects append-only, tamper-evident records managed by AgroTrace / FarmConnect.',
+      40,
+      h - 38
+    );
+
+    const safeBatch = (productInfo.batchNumber || productId || 'batch').replace(/[^a-zA-Z0-9-_]/g, '_');
+    doc.save(`AgroTrace-Certificate-${safeBatch}.pdf`);
+  };
+
+  const handleOpenJourneyVideo = () => {
+    setJourneyIndex(0);
+    setIsPlaying(true);
+    setShowJourneyModal(true);
+  };
 
   const loadTraceability = async (id: string) => {
     try {
@@ -216,7 +346,9 @@ export default function ProductTracePro() {
   const dockItems: DockItem[] = [
     { id: 'market',    icon: Store,         label: 'Marketplace',               gradient: 'linear-gradient(135deg,#06b6d4,#0e7490)',  onClick: () => window.location.href='/marketplace' },
     { id: 'trace',     icon: QrCode,        label: 'Traceability', active: true, gradient: 'linear-gradient(135deg,#10b981,#047857)',  onClick: () => window.location.href='/verify' },
-    { id: 'blockchain',icon: Shield,        label: 'Blockchain',                gradient: 'linear-gradient(135deg,#8b5cf6,#6d28d9)',  onClick: () => window.location.href='/blockchain' },
+    ...(JSON.parse(localStorage.getItem('user') || '{}')?.role === 'ADMIN'
+      ? [{ id: 'blockchain', icon: Shield, label: 'Blockchain', gradient: 'linear-gradient(135deg,#8b5cf6,#6d28d9)', onClick: () => window.location.href='/blockchain' }]
+      : []),
     { id: 'chatbot',   icon: MessageCircle, label: 'AgroBot AI',                gradient: 'linear-gradient(135deg,#3b82f6,#1d4ed8)',  onClick: () => window.location.href='/chatbot' },
     { id: 'gallery',   icon: Camera,        label: 'Farm Gallery',              gradient: 'linear-gradient(135deg,#0ea5e9,#0369a1)',  onClick: () => window.location.href='/gallery' },
     { id: 'logout',    icon: LogOut,        label: 'Logout',                    gradient: 'linear-gradient(135deg,#ef4444,#b91c1c)',  onClick: () => { localStorage.removeItem('token'); localStorage.removeItem('user'); sessionStorage.clear(); window.location.href='/login'; } },
@@ -1027,18 +1159,201 @@ export default function ProductTracePro() {
           <p className="text-gray-600 max-w-2xl mx-auto mb-6">
             This product's complete journey has been immutably recorded on the blockchain, ensuring authenticity, quality, and transparency from farm to table.
           </p>
-          <div className="flex items-center justify-center gap-4">
-            <button className="px-6 py-3 bg-green-600 text-white rounded-xl font-semibold hover:bg-green-700 transition-colors flex items-center gap-2">
-              <QrCode className="w-5 h-5" />
+          <div className="flex flex-wrap items-center justify-center gap-4">
+            <button
+              onClick={handleDownloadCertificate}
+              className="px-6 py-3 bg-green-600 text-white rounded-xl font-semibold hover:bg-green-700 transition-colors flex items-center gap-2 shadow-md"
+            >
+              <Download className="w-5 h-5" />
               Download Certificate
             </button>
-            <button className="px-6 py-3 bg-blue-600 text-white rounded-xl font-semibold hover:bg-blue-700 transition-colors flex items-center gap-2">
+            <button
+              onClick={handleOpenJourneyVideo}
+              className="px-6 py-3 bg-blue-600 text-white rounded-xl font-semibold hover:bg-blue-700 transition-colors flex items-center gap-2 shadow-md"
+            >
               <Play className="w-5 h-5" />
               Watch Journey Video
             </button>
           </div>
         </div>
       </motion.div>
+
+      {/* Interactive Animated Journey Video Player Modal */}
+      <AnimatePresence>
+        {showJourneyModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/85 backdrop-blur-md z-[100] flex items-center justify-center p-4"
+            onClick={() => { setShowJourneyModal(false); setIsPlaying(false); }}
+          >
+            <motion.div
+              initial={{ scale: 0.92, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.92, opacity: 0 }}
+              className="relative w-full max-w-3xl rounded-3xl overflow-hidden bg-slate-950 border border-white/15 shadow-2xl text-white"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Blurred Product Photo Backdrop */}
+              <div className="relative h-[430px] sm:h-[460px] flex flex-col justify-between p-6 sm:p-8 overflow-hidden">
+                <img
+                  src={getProductImageUrl({ name: productInfo.name, cropType: productInfo.type, imageUrl: productInfo.imageUrl })}
+                  alt={productInfo.name}
+                  className="absolute inset-0 w-full h-full object-cover opacity-30 scale-105"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/75 to-slate-900/60" />
+
+                {/* Top Bar + Story Progress Segments */}
+                <div className="relative z-10 space-y-3">
+                  <div className="flex gap-1.5">
+                    {(events.length > 0 ? events : [{ id: 'intro' }]).map((_, i) => (
+                      <button
+                        key={i}
+                        onClick={() => setJourneyIndex(i)}
+                        className="h-1.5 flex-1 rounded-full bg-white/20 overflow-hidden"
+                      >
+                        <motion.div
+                          initial={false}
+                          animate={{ width: i < journeyIndex ? '100%' : i === journeyIndex ? '100%' : '0%' }}
+                          transition={{ duration: i === journeyIndex && isPlaying ? (playSpeed === 2 ? 1.8 : 3.4) : 0.2, ease: 'linear' }}
+                          className="h-full bg-emerald-400"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-[11px] font-bold uppercase tracking-widest text-emerald-300">
+                        Farm-to-Table Journey Playback
+                      </span>
+                      <h3 className="text-lg font-black">{productInfo.name}</h3>
+                    </div>
+                    <button
+                      onClick={() => { setShowJourneyModal(false); setIsPlaying(false); }}
+                      className="p-2 rounded-full bg-white/10 hover:bg-white/20 transition"
+                    >
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Animated Active Stage Card */}
+                <div className="relative z-10 my-auto">
+                  <AnimatePresence mode="wait">
+                    {(() => {
+                      const activeEv: any = events[journeyIndex];
+                      if (!activeEv) {
+                        return (
+                          <motion.div
+                            key="empty-stage"
+                            initial={{ opacity: 0, y: 16 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -16 }}
+                            className="bg-white/10 backdrop-blur-md border border-white/15 rounded-2xl p-6 text-center"
+                          >
+                            <Sprout className="w-12 h-12 text-emerald-400 mx-auto mb-3" />
+                            <h4 className="text-2xl font-black mb-2">Batch Registered & Verified</h4>
+                            <p className="text-sm text-slate-300">
+                              {productInfo.name} by {productInfo.farmer} ({productInfo.farm}) is queued for supply-chain milestones.
+                            </p>
+                          </motion.div>
+                        );
+                      }
+                      const recId = activeEv.recordId || activeEv.metadata?.recordId || `BLK-${String(activeEv.id).slice(-8).toUpperCase()}`;
+                      const hashVal = activeEv.transactionHash || activeEv.evidenceHash || '';
+                      return (
+                        <motion.div
+                          key={activeEv.id || journeyIndex}
+                          initial={{ opacity: 0, x: 40 }}
+                          animate={{ opacity: 1, x: 0 }}
+                          exit={{ opacity: 0, x: -40 }}
+                          transition={{ duration: 0.4 }}
+                          className="bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl p-6 shadow-xl"
+                        >
+                          <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
+                            <span className="px-3 py-1 rounded-full bg-emerald-500/25 text-emerald-300 border border-emerald-400/30 text-xs font-bold">
+                              Chapter {journeyIndex + 1} of {events.length} • {activeEv.eventType}
+                            </span>
+                            <span className="text-xs font-mono text-purple-200 bg-black/40 px-2.5 py-1 rounded-lg">
+                              {recId}
+                            </span>
+                          </div>
+                          <h4 className="text-2xl sm:text-3xl font-black mb-2">{activeEv.title || activeEv.eventType}</h4>
+                          <p className="text-sm sm:text-base text-slate-200 mb-4 leading-relaxed">
+                            {activeEv.description || `Stage immutably recorded at ${activeEv.location || 'farm'}.`}
+                          </p>
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs text-slate-200">
+                            <div className="bg-black/30 rounded-xl px-3 py-2 flex items-center gap-2">
+                              <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
+                              <span className="truncate">{activeEv.location || 'Farm'}</span>
+                            </div>
+                            <div className="bg-black/30 rounded-xl px-3 py-2 flex items-center gap-2">
+                              <User className="w-4 h-4 text-cyan-400 shrink-0" />
+                              <span className="truncate">{activeEv.actor} ({activeEv.actorRole})</span>
+                            </div>
+                            <div className="bg-black/30 rounded-xl px-3 py-2 flex items-center gap-2">
+                              <Calendar className="w-4 h-4 text-amber-400 shrink-0" />
+                              <span className="truncate">{activeEv.date || new Date(activeEv.timestamp).toLocaleDateString()}</span>
+                            </div>
+                          </div>
+                          {hashVal && (
+                            <div className="mt-3 text-[10px] font-mono text-purple-300/90 truncate">
+                              SHA-256 Proof: {hashVal}
+                            </div>
+                          )}
+                        </motion.div>
+                      );
+                    })()}
+                  </AnimatePresence>
+                </div>
+
+                {/* Video Player Controls */}
+                <div className="relative z-10 flex items-center justify-between gap-3 pt-4 border-t border-white/10">
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => { setJourneyIndex(0); setIsPlaying(true); }}
+                      className="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 transition"
+                      title="Restart"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => setJourneyIndex((i) => Math.max(0, i - 1))}
+                      disabled={journeyIndex === 0}
+                      className="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-30 transition"
+                      title="Previous"
+                    >
+                      <SkipBack className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => setIsPlaying((p) => !p)}
+                      className="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 transition"
+                    >
+                      {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+                      {isPlaying ? 'Pause' : 'Play'}
+                    </button>
+                    <button
+                      onClick={() => setJourneyIndex((i) => Math.min(Math.max(0, events.length - 1), i + 1))}
+                      disabled={journeyIndex >= events.length - 1}
+                      className="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-30 transition"
+                      title="Next"
+                    >
+                      <SkipForward className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <button
+                    onClick={() => setPlaySpeed((s) => (s === 1 ? 2 : 1))}
+                    className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold font-mono transition"
+                  >
+                    {playSpeed}x
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
       
       {/* macOS-style magnification dock */}
       {isAuthenticated && <MacDock items={dockItems} />}

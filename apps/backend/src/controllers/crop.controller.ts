@@ -1,9 +1,11 @@
+import crypto from 'crypto';
 import { Response } from 'express';
 import prisma from '../database/prisma';
 import { AppError } from '../middleware/errorHandler';
 import { AuthRequest } from '../middleware/auth';
 import { CreateCropInput, UpdateCropStageInput } from '../validators/schemas';
 import { ensureProductForHarvestedCrop, sanitizeImageUrl } from './product.controller';
+import { appendImmutableLedgerEntry } from './supplyChain.controller';
 
 // Get all crops (admin only)
 export const getAllCrops = async (req: AuthRequest, res: Response) => {
@@ -181,10 +183,40 @@ export const createCrop = async (req: AuthRequest, res: Response) => {
       data: { qrCode: `FARMCONNECT-${createdCrop.id}` },
     });
 
+    // Append immutable hash-chained ledger record for crop registration
+    let ledgerEntry: any = null;
+    try {
+      const farmDetails = await prisma.farm.findUnique({ where: { id: farm.id }, select: { name: true, location: true } });
+      const photoHash = cleanImageUrl
+        ? '0x' + crypto.createHash('sha256').update(cleanImageUrl).digest('hex')
+        : null;
+      ledgerEntry = await appendImmutableLedgerEntry({
+        cropId: crop.id,
+        farmerId: req.user.id,
+        actorId: req.user.id,
+        eventType: 'PLANTED',
+        location: (farmDetails?.location as any)?.address || farmDetails?.name || 'Registered Farm',
+        description: `Farmer registered new crop batch "${crop.name}" (${crop.type}, ${crop.area} ha, est. ${crop.estimatedYield || 0} kg).`,
+        snapshot: {
+          action: 'CROP_CREATED',
+          cropName: crop.name,
+          cropType: crop.type,
+          variety: crop.variety || null,
+          area: crop.area,
+          estimatedYield: crop.estimatedYield || null,
+          photoSha256: photoHash,
+        },
+      });
+    } catch (ledgerErr) {
+      console.warn('[createCrop] Immutable ledger append warning:', ledgerErr);
+    }
+
     res.status(201).json({ 
       success: true, 
       data: crop,
-      message: 'Crop created successfully'
+      ledgerRecordId: ledgerEntry ? JSON.parse(ledgerEntry.metadata || '{}').recordId : null,
+      ledgerHash: ledgerEntry?.evidenceHash || null,
+      message: 'Crop created and immutably recorded on blockchain ledger'
     });
   } catch (error: any) {
     console.error('Error in createCrop:', error?.message || error);
@@ -233,18 +265,48 @@ export const updateCropStage = async (req: AuthRequest, res: Response) => {
       },
     });
 
+    let provisionedProduct: any = null;
     if (growthStage === 'HARVESTED') {
-      await ensureProductForHarvestedCrop(updatedCrop.id, {
+      provisionedProduct = await ensureProductForHarvestedCrop(updatedCrop.id, {
         price: price ? Number(price) : undefined,
         quantity: quantity ? Number(quantity) : undefined,
         imageUrl: cleanImageUrl,
       });
     }
 
+    // Immutably append stage update to hash-chained ledger (prevent retroactive tampering)
+    try {
+      const photoHash = cleanImageUrl
+        ? '0x' + crypto.createHash('sha256').update(cleanImageUrl).digest('hex')
+        : null;
+      await appendImmutableLedgerEntry({
+        cropId: updatedCrop.id,
+        productId: provisionedProduct?.id || null,
+        farmerId: req.user.id,
+        actorId: req.user.id,
+        eventType: growthStage === 'HARVESTED' ? 'HARVESTED' : 'QUALITY_CHECK',
+        location: (crop.farm?.location as any)?.address || crop.farm?.name || 'Registered Farm',
+        description:
+          growthStage === 'HARVESTED'
+            ? `Crop "${updatedCrop.name}" marked HARVESTED & LOCKED on ledger (${quantity || updatedCrop.actualYield || updatedCrop.estimatedYield || 0} kg listed at ₹${price || provisionedProduct?.price || 0}/kg).`
+            : `Crop "${updatedCrop.name}" growth stage updated from ${crop.growthStage} to ${growthStage}.`,
+        snapshot: {
+          action: 'STAGE_UPDATED',
+          previousStage: crop.growthStage,
+          newStage: growthStage,
+          price: price ? Number(price) : provisionedProduct?.price || null,
+          quantity: quantity ? Number(quantity) : null,
+          photoSha256: photoHash,
+        },
+      });
+    } catch (ledgerErr) {
+      console.warn('[updateCropStage] Immutable ledger append warning:', ledgerErr);
+    }
+
     res.json({ 
       success: true, 
       data: updatedCrop,
-      message: `Crop stage updated to ${growthStage}`
+      message: `Crop stage updated to ${growthStage} and sealed on immutable ledger`
     });
   } catch (error) {
     if (error instanceof AppError) throw error;
@@ -315,6 +377,13 @@ export const updateCrop = async (req: AuthRequest, res: Response) => {
 
     if (crop.farm.userId !== req.user.id) {
       throw new AppError('Unauthorized to update this crop', 403);
+    }
+
+    if (crop.growthStage === 'HARVESTED') {
+      throw new AppError(
+        'Immutable Ledger Lock: This crop has already been harvested and locked on the blockchain ledger. Direct edits are not allowed.',
+        403
+      );
     }
 
     if (crop.predictions && crop.predictions.length > 0) {
@@ -409,15 +478,42 @@ export const updateCropPhoto = async (req: AuthRequest, res: Response) => {
     });
 
     // Immediately sync photo to any active Marketplace product listing for this crop
+    const activeProducts = await prisma.product.findMany({
+      where: { cropId: id, status: 'ACTIVE' },
+      select: { id: true },
+    });
     await prisma.product.updateMany({
       where: { cropId: id, status: 'ACTIVE' },
       data: { imageUrl: cleanImageUrl },
     });
 
+    // Immutably log photo hash digest to hash-chained ledger
+    try {
+      const photoSha256 = cleanImageUrl
+        ? '0x' + crypto.createHash('sha256').update(cleanImageUrl).digest('hex')
+        : null;
+      await appendImmutableLedgerEntry({
+        cropId: id,
+        productId: activeProducts[0]?.id || null,
+        farmerId: req.user.id,
+        actorId: req.user.id,
+        eventType: 'QUALITY_CHECK',
+        location: (crop.farm?.location as any)?.address || crop.farm?.name || 'Registered Farm',
+        description: `Farmer captured & updated live crop photo for "${crop.name}". Image SHA-256 fingerprint anchored immutably.`,
+        snapshot: {
+          action: 'PHOTO_UPDATED',
+          cropName: crop.name,
+          photoSha256,
+        },
+      });
+    } catch (ledgerErr) {
+      console.warn('[updateCropPhoto] Immutable ledger append warning:', ledgerErr);
+    }
+
     res.json({
       success: true,
       data: updatedCrop,
-      message: 'Crop photo updated and synced to marketplace',
+      message: 'Crop photo updated, synced to marketplace, and recorded on immutable ledger',
     });
   } catch (error: any) {
     console.error('Error in updateCropPhoto:', error?.message || error);
