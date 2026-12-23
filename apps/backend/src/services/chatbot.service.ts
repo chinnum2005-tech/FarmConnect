@@ -204,50 +204,139 @@ async function fetchLiveWeather(query: string, userId?: string): Promise<ChatRes
     }
   }
 
-  const wUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,wind_speed_10m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto&forecast_days=3`;
-  const wRes = await fetch(wUrl);
-  if (!wRes.ok) throw new Error('Open-Meteo HTTP ' + wRes.status);
-  const w = (await wRes.json()) as any;
+  // 1. Primary live provider: Open-Meteo
+  try {
+    const wUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,wind_speed_10m,weather_code&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto&forecast_days=3`;
+    const wRes = await fetch(wUrl, { signal: AbortSignal.timeout(5000) });
+    if (!wRes.ok) throw new Error('Open-Meteo HTTP ' + wRes.status);
+    const w = (await wRes.json()) as any;
 
-  const cur = w.current || {};
-  const daily = w.daily || {};
-  const cond = WEATHER_CODES[cur.weather_code] || 'Clear / Partly cloudy';
-  const temp = cur.temperature_2m;
-  const hum = cur.relative_humidity_2m;
-  const rain = cur.precipitation ?? 0;
-  const wind = cur.wind_speed_10m ?? 0;
+    const cur = w.current || {};
+    const daily = w.daily || {};
+    const cond = WEATHER_CODES[cur.weather_code] || 'Clear / Partly cloudy';
+    const temp = cur.temperature_2m;
+    const hum = cur.relative_humidity_2m;
+    const rain = cur.precipitation ?? 0;
+    const wind = cur.wind_speed_10m ?? 0;
 
-  let advice = 'Good field conditions for routine monitoring and weeding.';
-  if (rain > 2) advice = 'Active rainfall detected — pause pesticide spraying and check drainage channels.';
-  else if (temp >= 34) advice = 'High heat — prefer early-morning or evening irrigation to minimize evaporation.';
-  else if (hum >= 80) advice = 'High humidity — monitor tomatoes, potatoes, and leafy crops for fungal blight.';
-  else if (wind >= 22) advice = 'Strong winds — postpone foliar spraying to prevent drift.';
+    let advice = 'Good field conditions for routine monitoring and weeding.';
+    if (rain > 2) advice = 'Active rainfall detected — pause pesticide spraying and check drainage channels.';
+    else if (temp >= 34) advice = 'High heat — prefer early-morning or evening irrigation to minimize evaporation.';
+    else if (hum >= 80) advice = 'High humidity — monitor tomatoes, potatoes, and leafy crops for fungal blight.';
+    else if (wind >= 22) advice = 'Strong winds — postpone foliar spraying to prevent drift.';
 
-  const forecastLines: string[] = [];
-  if (Array.isArray(daily.time)) {
-    for (let i = 0; i < Math.min(3, daily.time.length); i++) {
-      forecastLines.push(
-        `• ${daily.time[i]}: ${daily.temperature_2m_min[i]}°C – ${daily.temperature_2m_max[i]}°C, Rain ${daily.precipitation_sum[i]} mm`
-      );
+    const forecastLines: string[] = [];
+    if (Array.isArray(daily.time)) {
+      for (let i = 0; i < Math.min(3, daily.time.length); i++) {
+        forecastLines.push(
+          `• ${daily.time[i]}: ${daily.temperature_2m_min[i]}°C – ${daily.temperature_2m_max[i]}°C, Rain ${daily.precipitation_sum[i]} mm`
+        );
+      }
     }
+
+    const reply = [
+      `🌤️ Live Weather — ${placeName}`,
+      `• Condition: ${cond}`,
+      `• Temperature: ${temp}°C (Feels like ${cur.apparent_temperature}°C)`,
+      `• Humidity: ${hum}%   • Wind: ${wind} km/h   • Rain now: ${rain} mm`,
+      forecastLines.length ? `\n📅 3-Day Forecast:\n${forecastLines.join('\n')}` : '',
+      `\n💡 Farming Advice: ${advice}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    return {
+      reply,
+      sources: [{ title: 'Open-Meteo Live Weather API', url: 'https://open-meteo.com/' }],
+      badgeType: 'live_data',
+      generationProvenance: 'LIVE_OPEN_METEO_API',
+    };
+  } catch (openMeteoErr) {
+    console.warn('[ChatbotService] Open-Meteo fallback to wttr.in:', openMeteoErr);
   }
 
-  const reply = [
-    `🌤️ Live Weather — ${placeName}`,
-    `• Condition: ${cond}`,
-    `• Temperature: ${temp}°C (Feels like ${cur.apparent_temperature}°C)`,
-    `• Humidity: ${hum}%   • Wind: ${wind} km/h   • Rain now: ${rain} mm`,
-    forecastLines.length ? `\n📅 3-Day Forecast:\n${forecastLines.join('\n')}` : '',
-    `\n💡 Farming Advice: ${advice}`,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  // 2. Secondary live provider: wttr.in JSON API (handles shared cloud IPs where Open-Meteo may 429)
+  try {
+    const wttrTarget = requestedCity && !['my farm', 'my area', 'farm', 'here', 'today', 'now'].includes(requestedCity.toLowerCase())
+      ? encodeURIComponent(requestedCity)
+      : `${lat},${lng}`;
+    const wttrRes = await fetch(`https://wttr.in/${wttrTarget}?format=j1`, {
+      headers: { 'User-Agent': 'AgroTrace/1.0' },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!wttrRes.ok) throw new Error('wttr.in HTTP ' + wttrRes.status);
+    const wttr = (await wttrRes.json()) as any;
+    const cur = wttr?.current_condition?.[0];
+    if (!cur) throw new Error('Empty wttr.in payload');
+
+    const area = wttr?.nearest_area?.[0];
+    const resolvedArea = area
+      ? [area.areaName?.[0]?.value, area.region?.[0]?.value, area.country?.[0]?.value].filter(Boolean).join(', ')
+      : placeName;
+    const temp = Number(cur.temp_C);
+    const feels = Number(cur.FeelsLikeC);
+    const hum = Number(cur.humidity);
+    const wind = Number(cur.windspeedKmph);
+    const rain = Number(cur.precipMM || 0);
+    const desc = cur.weatherDesc?.[0]?.value || 'Clear / Partly cloudy';
+
+    let advice = 'Good field conditions for routine monitoring and weeding.';
+    if (rain > 2) advice = 'Active rainfall detected — pause pesticide spraying and check drainage channels.';
+    else if (temp >= 34) advice = 'High heat — prefer early-morning or evening irrigation to minimize evaporation.';
+    else if (hum >= 80) advice = 'High humidity — monitor tomatoes, potatoes, and leafy crops for fungal blight.';
+    else if (wind >= 22) advice = 'Strong winds — postpone foliar spraying to prevent drift.';
+
+    const forecastLines = (wttr?.weather || []).slice(0, 3).map(
+      (d: any) => `• ${d.date}: ${d.mintempC}°C – ${d.maxtempC}°C`
+    );
+
+    const reply = [
+      `🌤️ Live Weather — ${resolvedArea}`,
+      `• Condition: ${desc}`,
+      `• Temperature: ${temp}°C (Feels like ${feels}°C)`,
+      `• Humidity: ${hum}%   • Wind: ${wind} km/h   • Rain now: ${rain} mm`,
+      forecastLines.length ? `\n📅 3-Day Forecast:\n${forecastLines.join('\n')}` : '',
+      `\n💡 Farming Advice: ${advice}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    return {
+      reply,
+      sources: [{ title: 'wttr.in Live Weather Feed', url: 'https://wttr.in/' }],
+      badgeType: 'live_data',
+      generationProvenance: 'LIVE_WTTR_API',
+    };
+  } catch (wttrErr) {
+    console.warn('[ChatbotService] wttr.in fallback to DB WeatherSnapshot:', wttrErr);
+  }
+
+  // 3. Tertiary fallback: Real latest WeatherSnapshot stored in MongoDB for the farmer's farm
+  const snap = await prisma.weatherSnapshot.findFirst({
+    where: userId ? { field: { farm: { userId } } } : {},
+    orderBy: { recordedAt: 'desc' },
+  });
+
+  if (snap) {
+    return {
+      reply: [
+        `🌤️ Farm Weather Telemetry — ${placeName}`,
+        `• Temperature: ${snap.temperature}°C`,
+        `• Humidity: ${snap.humidity}%   • Rainfall: ${snap.rainfall} mm`,
+        `• Recorded: ${new Date(snap.recordedAt).toLocaleString()} (Source: ${snap.source})`,
+        `\n💡 Farming Advice: ${snap.rainfall > 2 ? 'Check field drainage and pause spraying.' : snap.temperature >= 34 ? 'Irrigate early morning or evening.' : 'Good conditions for field operations.'}`,
+      ].join('\n'),
+      sources: [],
+      badgeType: 'verified_private',
+      generationProvenance: 'LIVE_DATABASE_SNAPSHOT',
+    };
+  }
 
   return {
-    reply,
-    sources: [{ title: 'Open-Meteo Live Weather API', url: 'https://open-meteo.com/' }],
-    badgeType: 'live_data',
-    generationProvenance: 'LIVE_OPEN_METEO_API',
+    reply: `🌤️ Live weather feed is temporarily rate-limited. You can also view live weather telemetry on your Farmer Dashboard (/farmer/dashboard) or Weather Intelligence page (/weather).`,
+    sources: [{ title: 'Weather Intelligence', url: '/weather' }],
+    badgeType: 'website_guide',
+    generationProvenance: 'WEATHER_FALLBACK',
   };
 }
 
@@ -274,59 +363,59 @@ async function fetchCropPricesReply(query: string): Promise<ChatResponse> {
     };
   }
 
-  // Detect specific crop mentioned
-  const matchedKey = Object.keys(AGMARKNET_COMMODITY_MAP).find((k) => lower.includes(k));
+  // Detect ALL crops mentioned (so "wheat and apple price" returns both!)
+  const matchedKeys = Array.from(
+    new Set(Object.keys(AGMARKNET_COMMODITY_MAP).filter((k) => lower.includes(k)))
+  ).filter((k, _, arr) => !(k === 'rice' && arr.includes('basmati')));
   const activeProducts = await prisma.product.findMany({
     where: { status: 'ACTIVE' },
     include: { crop: { select: { type: true } } },
     take: 20,
   });
 
-  if (matchedKey) {
-    const info = AGMARKNET_COMMODITY_MAP[matchedKey];
-    const mspEntry = info.mspKey ? MSP_TABLE[info.mspKey] : null;
-    const marketMatches = activeProducts.filter(
-      (p) =>
-        p.name.toLowerCase().includes(matchedKey) ||
-        (matchedKey === 'maize' && p.name.toLowerCase().includes('corn')) ||
-        (matchedKey === 'corn' && p.name.toLowerCase().includes('maize')) ||
-        p.crop?.type?.toLowerCase() === matchedKey
-    );
+  if (matchedKeys.length > 0) {
+    const sections: string[] = [];
+    for (const key of matchedKeys.slice(0, 3)) {
+      const info = AGMARKNET_COMMODITY_MAP[key];
+      const mspEntry = info.mspKey ? MSP_TABLE[info.mspKey] : null;
+      const marketMatches = activeProducts.filter(
+        (p) =>
+          p.name.toLowerCase().includes(key) ||
+          (key === 'maize' && p.name.toLowerCase().includes('corn')) ||
+          (key === 'corn' && p.name.toLowerCase().includes('maize')) ||
+          p.crop?.type?.toLowerCase() === key
+      );
 
-    const lines: string[] = [`💰 Live Price Report — ${info.label}`];
-
-    if (marketMatches.length > 0) {
-      lines.push(`\n🛒 AgroTrace Direct Marketplace:`);
-      marketMatches.forEach((p) => {
-        const consumerPrice = (p.price * 1.05).toFixed(2);
-        lines.push(`• ${p.name}: ₹${p.price}/kg farmer rate (₹${consumerPrice}/kg consumer price, ${p.quantity} kg available)`);
-      });
-    } else {
-      lines.push(`\n🛒 Not currently listed in stock on AgroTrace Marketplace.`);
-    }
-
-    if (mspEntry) {
-      lines.push(`\n🏛️ Government MSP (2025–26): ₹${mspEntry.pricePerQuintal}/quintal (~₹${(mspEntry.pricePerQuintal / 100).toFixed(2)}/kg)`);
-    }
-
-    // Best-effort live Agmarknet wholesale check
-    if (info.apiName) {
-      try {
-        const records = await fetchLatestPrices(info.apiName);
-        const valid = (records || []).filter((r) => r.modal_price && r.modal_price !== 'NA' && !isNaN(parseFloat(r.modal_price)));
-        if (valid.length > 0) {
-          lines.push(`\n📊 Live APMC Mandi Rates (Agmarknet):`);
-          valid.slice(0, 3).forEach((r) => {
-            lines.push(`• ${r.market} (${r.state}): ₹${r.modal_price}/quintal (Range: ₹${r.min_price}–₹${r.max_price})`);
-          });
-        }
-      } catch {
-        // non-blocking
+      const lines: string[] = [`💰 ${info.label}`];
+      if (marketMatches.length > 0) {
+        marketMatches.forEach((p) => {
+          lines.push(`• AgroTrace Marketplace: ${p.name} — ₹${p.price}/kg (consumer: ₹${(p.price * 1.05).toFixed(2)}/kg, ${p.quantity} kg available)`);
+        });
+      } else {
+        lines.push(`• AgroTrace Marketplace: Not currently listed (ready to publish from Farmer Dashboard)`);
       }
+
+      if (mspEntry) {
+        lines.push(`• Govt MSP (2025–26): ₹${mspEntry.pricePerQuintal}/quintal (~₹${(mspEntry.pricePerQuintal / 100).toFixed(2)}/kg)`);
+      }
+
+      if (info.apiName) {
+        try {
+          const records = await fetchLatestPrices(info.apiName);
+          const valid = (records || []).filter((r) => r.modal_price && r.modal_price !== 'NA' && !isNaN(parseFloat(r.modal_price)));
+          if (valid.length > 0) {
+            const top = valid[0];
+            lines.push(`• Live Mandi (${top.market}, ${top.state}): ₹${top.modal_price}/quintal`);
+          }
+        } catch {
+          // non-blocking
+        }
+      }
+      sections.push(lines.join('\n'));
     }
 
     return {
-      reply: lines.join('\n'),
+      reply: sections.join('\n\n'),
       sources: [
         { title: 'AgroTrace Live Marketplace & Agmarknet DMI', url: 'https://agmarknet.gov.in/' },
       ],
@@ -448,13 +537,9 @@ export const chatbotService = {
     const clean = (message || '').trim();
     const lower = clean.toLowerCase();
 
-    // 1. Live Weather (real Open-Meteo API)
+    // 1. Live Weather (Open-Meteo → wttr.in → DB WeatherSnapshot cascade)
     if (/\b(weather|rain|rainfall|temperature|temp|humidity|forecast|wind|climate|sunny|cloudy)\b/.test(lower)) {
-      try {
-        return await fetchLiveWeather(clean, user?.id);
-      } catch (err) {
-        console.warn('[ChatbotService] Live weather error:', err);
-      }
+      return await fetchLiveWeather(clean, user?.id);
     }
 
     // 2. Private Orders (RBAC scoped)
