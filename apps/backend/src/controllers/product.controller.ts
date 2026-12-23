@@ -279,6 +279,13 @@ export const getAllProducts = async (req: AuthRequest, res: Response) => {
       };
     });
 
+    // Always sort in-stock products first and push out-of-stock products to the bottom
+    formattedProducts.sort((a, b) => {
+      if (a.isOutOfStock !== b.isOutOfStock) return a.isOutOfStock ? 1 : -1;
+      if (a.isLowStock !== b.isLowStock) return a.isLowStock ? -1 : 1;
+      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+    });
+
     res.json({
       success: true,
       data: formattedProducts,

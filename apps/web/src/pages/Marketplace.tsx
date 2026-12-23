@@ -408,13 +408,19 @@ export default function Marketplace() {
     { id: 'logout',    icon: LogOut,        label: t('nav.logout'),              gradient: 'linear-gradient(135deg,#ef4444,#b91c1c)',  onClick: () => { localStorage.removeItem('token'); localStorage.removeItem('user'); sessionStorage.clear(); window.location.href='/login'; } },
   ];
 
-  const filteredProducts = products.filter(product => {
-    const matchesSearch = product.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         product.farmName.toLowerCase().includes(searchTerm.toLowerCase());
-    const productCategory = getProductCategory(product);
-    const matchesCategory = selectedCategory === 'ALL' || productCategory === selectedCategory;
-    return matchesSearch && matchesCategory;
-  });
+  const filteredProducts = products
+    .filter(product => {
+      const matchesSearch = product.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+                           product.farmName.toLowerCase().includes(searchTerm.toLowerCase());
+      const productCategory = getProductCategory(product);
+      const matchesCategory = selectedCategory === 'ALL' || productCategory === selectedCategory;
+      return matchesSearch && matchesCategory;
+    })
+    .sort((a, b) => {
+      const aOut = (a.availableQuantity ?? 0) <= 0 ? 1 : 0;
+      const bOut = (b.availableQuantity ?? 0) <= 0 ? 1 : 0;
+      return aOut - bOut;
+    });
 
   // Skeleton loader component
   const SkeletonCard = () => (
