@@ -131,7 +131,14 @@ export default function DistributorDashboard() {
       setShowClaimModal(false);
     } catch (error: any) {
       console.error('Failed to claim shipment', error);
-      toast.error(error?.response?.data?.message || 'Failed to claim shipment');
+      const status = error?.response?.status;
+      const msg = error?.response?.data?.message || 'Failed to claim shipment';
+      if (status === 409) {
+        toast.error('Too late — another distributor just confirmed this pickup first!');
+      } else {
+        toast.error(msg);
+      }
+      await loadData(true);
     } finally {
       setClaiming(false);
     }
