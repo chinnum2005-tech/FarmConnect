@@ -245,7 +245,11 @@ export default function FarmerDashboard() {
     }
   };
 
-  const usedLandArea = crops.reduce((sum, c) => sum + (Number(c.area) || 0), 0);
+  // Only active (non-HARVESTED) crops occupy farm land; harvested crops automatically free their area!
+  const activeCropsList = crops.filter(c => c.growthStage !== 'HARVESTED');
+  const harvestedCropsList = crops.filter(c => c.growthStage === 'HARVESTED');
+  const usedLandArea = parseFloat(activeCropsList.reduce((sum, c) => sum + (Number(c.area) || 0), 0).toFixed(2));
+  const harvestedFreedArea = parseFloat(harvestedCropsList.reduce((sum, c) => sum + (Number(c.area) || 0), 0).toFixed(2));
   const totalFarmSize = Number(farm?.size) || 0;
   const availableLandArea = Math.max(0, parseFloat((totalFarmSize - usedLandArea).toFixed(2)));
 
@@ -380,7 +384,7 @@ export default function FarmerDashboard() {
         quantity: Number(harvestForm.quantity),
         imageUrl: harvestForm.imageUrl || undefined,
       });
-      toast.success(`🌾 ${crop.name} is now LIVE on the Consumer Marketplace at ₹${harvestForm.price}/kg!`);
+      toast.success(`🌾 ${crop.name} is now LIVE on Marketplace at ₹${harvestForm.price}/kg! ${Number(crop.area || 0)} ha of land is now FREE for replanting.`);
       setHarvestModalCrop(null);
       await loadDashboardData();
     } catch (err: any) {
@@ -506,6 +510,7 @@ export default function FarmerDashboard() {
     { id: 'advisory',  icon: Sparkles,     label: 'AI Advisory',  active: activeTab === 'recommendations', gradient: 'linear-gradient(135deg,#8b5cf6,#6d28d9)', onClick: () => setActiveTab('recommendations') },
     { id: 'weather',   icon: Sun,          label: 'Weather AI',                gradient: 'linear-gradient(135deg,#3b82f6,#1d4ed8)',  onClick: () => window.location.href='/weather' },
     { id: 'market',    icon: Store,        label: t('nav.marketplace'),          gradient: 'linear-gradient(135deg,#06b6d4,#0e7490)',  onClick: () => window.location.href='/marketplace' },
+    { id: 'profile',   icon: Shield,       label: 'Profile',                     gradient: 'linear-gradient(135deg,#6366f1,#4338ca)',  onClick: () => navigate('/profile') },
     { id: 'logout',    icon: LogOut,       label: t('nav.logout'),               gradient: 'linear-gradient(135deg,#ef4444,#b91c1c)',  onClick: () => { localStorage.removeItem('token'); localStorage.removeItem('user'); sessionStorage.clear(); window.location.href='/login'; } },
   ];
 
@@ -1386,9 +1391,14 @@ export default function FarmerDashboard() {
                     }`} />
                     <div className="flex-1 space-y-1">
                       <div className="flex justify-between items-center font-semibold">
-                        <span>Farm Capacity ({farm.name || 'Your Farm'}):</span>
-                        <span>{usedLandArea.toFixed(2)} / {totalFarmSize.toFixed(2)} ha used</span>
+                        <span>Active Land ({farm.name || 'Your Farm'}):</span>
+                        <span>{usedLandArea.toFixed(2)} / {totalFarmSize.toFixed(2)} ha planted</span>
                       </div>
+                      {harvestedFreedArea > 0 && (
+                        <div className="text-[11px] text-emerald-700 font-medium">
+                          ♻️ {harvestedFreedArea.toFixed(2)} ha from harvested crops is automatically marked FREE for replanting.
+                        </div>
+                      )}
                       <div className="w-full bg-black/10 rounded-full h-1.5 overflow-hidden">
                         <div 
                           className={`h-full rounded-full transition-all duration-300 ${
@@ -1404,15 +1414,15 @@ export default function FarmerDashboard() {
                       <div className="text-[11px] leading-relaxed">
                         {availableLandArea <= 0 ? (
                           <span className="font-semibold text-amber-700">
-                            ⚠️ Farm capacity fully allocated ({totalFarmSize.toFixed(2)} ha total). No additional land available for new batches.
+                            ⚠️ All {totalFarmSize.toFixed(2)} ha currently have active planted crops ({usedLandArea.toFixed(2)} ha). Mark any finished crop as <strong>Ready to Sell</strong> (Harvested) to free its land, or increase Farm Size in <strong>Profile</strong>.
                           </span>
                         ) : Number(newCropForm.area) > availableLandArea ? (
                           <span className="font-semibold text-red-700">
-                            ⚠️ Requested area ({newCropForm.area} ha) exceeds remaining capacity ({availableLandArea} ha available).
+                            ⚠️ Requested area ({newCropForm.area} ha) exceeds remaining free land ({availableLandArea} ha empty).
                           </span>
                         ) : (
                           <span className="text-emerald-800">
-                            Available for registration: <strong>{availableLandArea} ha</strong> remaining of {totalFarmSize} ha.
+                            Empty land available to plant: <strong>{availableLandArea} ha</strong> of {totalFarmSize} ha.
                           </span>
                         )}
                       </div>

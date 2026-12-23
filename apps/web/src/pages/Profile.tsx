@@ -46,9 +46,23 @@ export default function Profile() {
   const loadData = async () => {
     try {
       setLoading(true);
-      
-      // Load user profile
-      const user = await authService.getMe();
+      setError(null);
+
+      // Load user profile (fall back to localStorage user if transient network error occurs)
+      let user: any = null;
+      try {
+        user = await authService.getMe();
+      } catch (e) {
+        console.warn('getMe note:', e);
+      }
+      if (!user) {
+        try {
+          const raw = localStorage.getItem('user');
+          user = raw ? JSON.parse(raw) : null;
+        } catch {
+          user = null;
+        }
+      }
       if (user) {
         setCurrentUser(user);
         setFirstName(user.firstName || '');
@@ -56,45 +70,47 @@ export default function Profile() {
         setPhone(user.phone || '');
         setEmail(user.email || '');
         setRole(user.role || 'FARMER');
+      } else {
+        setError('Session expired or unable to load account. Please sign in again.');
       }
 
-      // Load farm details
+      // Load farm details (never block page render on external soil API)
+      let lat: number | undefined;
+      let lng: number | undefined;
       try {
         const farmRes = await farmService.getMyFarm();
-        if (farmRes.data) {
+        if (farmRes?.data) {
           setHasFarm(true);
           setFarmData(farmRes.data);
           setFarmName(farmRes.data.name || '');
-          setFarmSize(farmRes.data.size || 0);
+          setFarmSize(Number(farmRes.data.size) || 0);
           setCertification(farmRes.data.certification || 'STANDARD');
           setFarmAddress(farmRes.data.location?.address || '');
-          const lat = farmRes.data.location?.lat;
-          const lng = farmRes.data.location?.lng;
+          lat = farmRes.data.location?.lat !== undefined ? Number(farmRes.data.location.lat) : undefined;
+          lng = farmRes.data.location?.lng !== undefined ? Number(farmRes.data.location.lng) : undefined;
           setFarmLat(lat);
           setFarmLng(lng);
-
-          // Fetch soil intelligence telemetry for this location
-          if (lat !== undefined && lng !== undefined) {
-            try {
-              const soil = await soilIntelligenceService.fetchSoilData(lat, lng);
-              setSoilData(soil);
-            } catch (err) {
-              console.warn('Soil fetch note:', err);
-            }
-          }
         } else {
           setHasFarm(false);
         }
       } catch (e: any) {
         if (e.response?.status !== 404) {
-          console.warn("Could not load farm details:", e);
+          console.warn('Could not load farm details:', e);
         }
         setHasFarm(false);
       }
-      
+
+      // Render Profile immediately — fetch SoilGrids in background so external latency never freezes the page
+      setLoading(false);
+
+      if (lat !== undefined && lng !== undefined && Number.isFinite(lat) && Number.isFinite(lng)) {
+        soilIntelligenceService
+          .fetchSoilData(lat, lng)
+          .then((soil) => setSoilData(soil))
+          .catch((err) => console.warn('Soil fetch note:', err));
+      }
     } catch (err: any) {
-      setError("Failed to load profile data.");
-    } finally {
+      setError('Failed to load profile data.');
       setLoading(false);
     }
   };
@@ -217,11 +233,18 @@ export default function Profile() {
             
             <div className="flex gap-2">
               <button 
-                onClick={() => window.location.href = '/farmer/dashboard'}
+                onClick={() => {
+                  const dest =
+                    role === 'ADMIN' ? '/admin/dashboard' :
+                    role === 'DISTRIBUTOR' ? '/distributor/dashboard' :
+                    role === 'CONSUMER' ? '/marketplace' :
+                    '/farmer/dashboard';
+                  window.location.href = dest;
+                }}
                 className="bg-white/20 hover:bg-white/30 px-5 py-2.5 rounded-xl backdrop-blur-sm transition flex items-center gap-2 text-sm font-semibold shadow"
               >
                 <Home className="h-4 w-4" />
-                Farmer Dashboard
+                {role === 'CONSUMER' ? 'Marketplace' : 'Back to Dashboard'}
               </button>
             </div>
           </div>
@@ -279,7 +302,7 @@ export default function Profile() {
                 <div className="bg-white/5 border border-white/10 p-3 rounded-2xl text-center">
                   <div className="text-[11px] text-gray-400">Step 2: Map Pinning</div>
                   <div className="font-bold text-emerald-400 text-xs mt-1 flex items-center justify-center gap-1">
-                    <CheckCircle className="w-3.5 h-3.5" /> {farmLat ? `${farmLat.toFixed(2)}°N, ${farmLng?.toFixed(2)}°E` : 'Pending'}
+                    <CheckCircle className="w-3.5 h-3.5" /> {farmLat !== undefined && farmLng !== undefined && Number.isFinite(Number(farmLat)) && Number.isFinite(Number(farmLng)) ? `${Number(farmLat).toFixed(2)}°N, ${Number(farmLng).toFixed(2)}°E` : 'Pending'}
                   </div>
                 </div>
                 <div className="bg-white/5 border border-white/10 p-3 rounded-2xl text-center">
