@@ -211,13 +211,12 @@ export const getAllProducts = async (req: AuthRequest, res: Response) => {
     }
 
     const formattedProducts = Array.from(grouped.values()).map((group) => {
-      // Prefer in-stock listings first, then lowest price
+      // Strict FIFO supplier ordering: in-stock batches sorted oldest-listed first (first-in, first-out)
       const sorted = [...group].sort((a, b) => {
         const aInStock = (a.quantity || 0) > 0 ? 0 : 1;
         const bInStock = (b.quantity || 0) > 0 ? 0 : 1;
         if (aInStock !== bInStock) return aInStock - bInStock;
-        if ((a.price || 0) !== (b.price || 0)) return (a.price || 0) - (b.price || 0);
-        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+        return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
       });
 
       const primary = sorted[0];

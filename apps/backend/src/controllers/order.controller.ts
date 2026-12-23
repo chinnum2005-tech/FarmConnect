@@ -56,13 +56,11 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
         orderBy: { createdAt: 'asc' },
       });
 
+      // Strict FIFO allocation across ANY number of farmers (oldest harvest batch sells first,
+      // regardless of whether there are 2, 10, or 100 farmers supplying this product).
       const matching = allActive
         .filter((p) => (p.name || '').trim().toLowerCase().replace(/\s+/g, ' ') === normName)
-        .sort((a, b) => {
-          if (a.id === primary.id) return -1;
-          if (b.id === primary.id) return 1;
-          return (b.quantity || 0) - (a.quantity || 0);
-        });
+        .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
 
       const combinedStock = matching.reduce((sum, p) => sum + Math.max(0, Number(p.quantity) || 0), 0);
 
@@ -468,10 +466,13 @@ export const getFarmerOrders = async (req: AuthRequest, res: Response) => {
           }
         },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { createdAt: 'asc' },
     });
 
-    const formattedOrders = orders.map(order => ({
+    // Strict FIFO order queue: unpacked orders first (oldest consumer order #1 to pack),
+    // followed by already-processed/delivered orders (most recently updated first).
+    const formattedOrders = orders
+      .map(order => ({
       id: order.id,
       status: order.status,
       paymentStatus: order.paymentStatus,
@@ -508,7 +509,16 @@ export const getFarmerOrders = async (req: AuthRequest, res: Response) => {
           email: order.shipment.distributor.email || null,
         } : null,
       } : null,
-    }));
+    }))
+      .sort((a, b) => {
+        const aNeedsPack = a.status === 'PAID' || (a.status === 'PENDING' && a.paymentStatus === 'PAID') ? 0 : 1;
+        const bNeedsPack = b.status === 'PAID' || (b.status === 'PENDING' && b.paymentStatus === 'PAID') ? 0 : 1;
+        if (aNeedsPack !== bNeedsPack) return aNeedsPack - bNeedsPack;
+        if (aNeedsPack === 0) {
+          return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+        }
+        return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+      });
 
     res.json({
       success: true,

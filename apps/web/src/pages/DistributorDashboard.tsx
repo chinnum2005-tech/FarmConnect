@@ -610,10 +610,13 @@ export default function DistributorDashboard() {
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {availableShipments.map((s) => (
+                  {availableShipments.map((s, idx) => (
                     <div key={s.id} className="border border-gray-200 rounded-2xl p-4 flex flex-col md:flex-row justify-between md:items-center gap-4 hover:border-primary/50 transition-colors bg-gray-50/50">
                       <div className="flex-1 space-y-2.5">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${idx === 0 ? 'bg-amber-500 text-white' : 'bg-gray-200 text-gray-700'}`}>
+                            {idx === 0 ? '#1 FIFO · Claim First' : `Queue #${idx + 1}`}
+                          </span>
                           <p className="font-bold text-gray-900">Order #{s.order.id.slice(-6).toUpperCase()}</p>
                           <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">
                             ₹{Number(s.order.totalPrice || 0).toFixed(2)}

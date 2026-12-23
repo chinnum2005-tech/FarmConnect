@@ -1320,7 +1320,7 @@ export default function FarmerDashboard() {
                 </div>
               ) : (
                 <div className="space-y-4">
-                  {orders.map((order) => {
+                  {orders.map((order, orderIdx) => {
                     const shipStatus = order.shipment?.status;
                     const needsPacking = order.status === 'PAID' || (order.status === 'PENDING' && order.paymentStatus === 'PAID');
                     const dist = order.shipment?.distributor;
@@ -1337,6 +1337,11 @@ export default function FarmerDashboard() {
                         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                           <div className="flex-1 space-y-3">
                             <div className="flex flex-wrap items-center gap-2.5">
+                              {needsPacking && (
+                                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${orderIdx === 0 ? 'bg-amber-500 text-white' : 'bg-amber-100 text-amber-800'}`}>
+                                  {orderIdx === 0 ? '#1 FIFO · Pack First' : `Queue #${orderIdx + 1}`}
+                                </span>
+                              )}
                               <span className="font-bold text-gray-900 text-base">Order #{order.id.slice(-6).toUpperCase()}</span>
                               <span className={`px-3 py-0.5 rounded-full text-xs font-bold ${badgeClass}`}>
                                 {(shipStatus || order.status).replace('_', ' ')}

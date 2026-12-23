@@ -396,7 +396,8 @@ export const getAvailableShipments = async (req: AuthRequest, res: Response) => 
           },
         },
       },
-      orderBy: { updatedAt: 'desc' },
+      // Strict FIFO pickup queue: oldest packed order is #1 for ALL distributors regardless of count
+      orderBy: { updatedAt: 'asc' },
     });
 
     const formattedShipments = shipments.map(shipment => {
