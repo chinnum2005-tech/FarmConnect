@@ -36,8 +36,8 @@ export const chatbotController = {
           provenance: {
             generationProvenance: response.generationProvenance,
             badgeType: response.badgeType,
-            sources: response.sources
-          }
+            sources: response.sources,
+          } as any,
         }
       });
       

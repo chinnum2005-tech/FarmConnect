@@ -15,7 +15,7 @@ interface Message {
   sender: 'user' | 'bot';
   text: string;
   timestamp: Date;
-  badgeType?: 'verified_gov' | 'verified_private' | 'unverified_mocked';
+  badgeType?: 'verified_gov' | 'verified_private' | 'live_data' | 'website_guide' | 'unverified_mocked';
   generationProvenance?: string;
   sources?: MessageSource[];
 }
@@ -24,11 +24,13 @@ export default function Chatbot() {
   const [messages, setMessages] = useState<Message[]>([
     {
       sender: 'bot',
-      text: 'Hello! I\'m AgroBot, your AI agricultural assistant. You can ask me about government agricultural guidelines, or check your private farm data like orders and harvest status.',
-      timestamp: new Date()
+      text: "Hello! I'm AgroBot, your live AI agricultural assistant. Ask me about:\n• Live weather at your farm or any city\n• Live crop, mandi & tractor prices\n• Sowing guides & government schemes\n• How to use every feature on this website\n• Your private crops, NDVI, soil & orders",
+      timestamp: new Date(),
+      badgeType: 'website_guide',
     }
   ]);
   const [input, setInput] = useState('');
+  const [sending, setSending] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const scrollToBottom = () => {
@@ -39,21 +41,23 @@ export default function Chatbot() {
     scrollToBottom();
   }, [messages]);
 
-  const handleSend = async () => {
-    if (!input.trim()) return;
+  const handleSend = async (overrideText?: string) => {
+    const textToSend = (overrideText ?? input).trim();
+    if (!textToSend || sending) return;
 
     const userMsg: Message = {
       sender: 'user',
-      text: input,
+      text: textToSend,
       timestamp: new Date()
     };
 
     setMessages(prev => [...prev, userMsg]);
-    setInput('');
+    if (!overrideText) setInput('');
+    setSending(true);
 
     // Call real API
     try {
-      const res = await api.post('/chat', { message: input });
+      const res = await api.post('/chat', { message: textToSend });
       const data = res.data;
 
       if (data.success) {
@@ -73,12 +77,14 @@ export default function Chatbot() {
       console.error('API Error:', error);
       const botMsg: Message = {
         sender: 'bot',
-        text: 'Failed to connect to the server.',
+        text: 'Failed to connect to the server. Please make sure you are logged in and try again.',
         timestamp: new Date(),
         badgeType: 'unverified_mocked',
-        generationProvenance: 'MOCKED'
+        generationProvenance: 'ERROR'
       };
       setMessages(prev => [...prev, botMsg]);
+    } finally {
+      setSending(false);
     }
   };
 
@@ -92,10 +98,14 @@ export default function Chatbot() {
   const isAuthenticated = !!localStorage.getItem('user');
 
   const quickQuestions = [
-    'Best crop for 5 acres?',
+    "What's the weather today?",
+    'Wheat and apple price?',
+    'How to use this website?',
     'Tractor price for small farm',
     'When to plant wheat?',
-    'How to save water?'
+    'How to save water?',
+    'My crops and NDVI status',
+    'Best crop for 5 acres?',
   ];
 
   return (
@@ -159,17 +169,27 @@ export default function Chatbot() {
                       <div className="flex items-center">
                         {msg.badgeType === 'verified_gov' && (
                           <span className="inline-flex items-center gap-1 bg-green-100 text-green-700 px-2 py-1 rounded text-xs font-semibold mr-2">
-                            <Shield className="w-3 h-3" /> Verified: Gov Ag Resource
+                            <Shield className="w-3 h-3" /> Verified: Agri Knowledge Base
                           </span>
                         )}
                         {msg.badgeType === 'verified_private' && (
                           <span className="inline-flex items-center gap-1 bg-blue-100 text-blue-700 px-2 py-1 rounded text-xs font-semibold mr-2">
-                            <Shield className="w-3 h-3" /> Verified: Private Record
+                            <Shield className="w-3 h-3" /> Verified: Your Live DB Record
                           </span>
                         )}
-                        {msg.generationProvenance === 'MOCKED' && (
+                        {msg.badgeType === 'live_data' && (
+                          <span className="inline-flex items-center gap-1 bg-emerald-100 text-emerald-700 px-2 py-1 rounded text-xs font-semibold mr-2">
+                            <Cloud className="w-3 h-3" /> Live Real-Time Data
+                          </span>
+                        )}
+                        {msg.badgeType === 'website_guide' && (
+                          <span className="inline-flex items-center gap-1 bg-purple-100 text-purple-700 px-2 py-1 rounded text-xs font-semibold mr-2">
+                            <Sparkles className="w-3 h-3" /> AgroTrace Guide
+                          </span>
+                        )}
+                        {msg.badgeType === 'unverified_mocked' && (
                           <span className="inline-flex items-center gap-1 bg-orange-100 text-orange-700 px-2 py-1 rounded text-xs font-semibold">
-                            <Sparkles className="w-3 h-3" /> Unverified / MOCKED Generation
+                            <Sparkles className="w-3 h-3" /> Connection Notice
                           </span>
                         )}
                       </div>
@@ -222,8 +242,9 @@ export default function Chatbot() {
             {quickQuestions.map((question, index) => (
               <button
                 key={index}
-                onClick={() => setInput(question)}
-                className="px-4 py-2 bg-white border border-green-200 text-green-700 rounded-full text-sm hover:bg-green-50 transition-colors"
+                onClick={() => handleSend(question)}
+                disabled={sending}
+                className="px-4 py-2 bg-white border border-green-200 text-green-700 rounded-full text-sm hover:bg-green-50 transition-colors disabled:opacity-50"
               >
                 {question}
               </button>
@@ -248,12 +269,12 @@ export default function Chatbot() {
               rows={2}
             />
             <button
-              onClick={handleSend}
-              disabled={!input.trim()}
+              onClick={() => handleSend()}
+              disabled={!input.trim() || sending}
               className="px-6 py-3 bg-green-600 text-white rounded-xl font-semibold hover:bg-green-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
             >
               <Send className="w-5 h-5" />
-              Send
+              {sending ? 'Thinking...' : 'Send'}
             </button>
           </div>
           <p className="text-xs text-gray-500 mt-2 text-center">
