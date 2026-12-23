@@ -5,6 +5,7 @@ import { AuthRequest } from '../middleware/auth';
 import { CreateFarmInput } from '../validators/schemas';
 import axios from 'axios';
 import { mlService } from '../services/ml.service';
+import { appendImmutableLedgerEntry } from './supplyChain.controller';
 
 // Get all farms (admin only)
 export const getAllFarms = async (req: AuthRequest, res: Response) => {
@@ -122,6 +123,24 @@ export const createFarm = async (req: AuthRequest, res: Response) => {
         certification,
         userId: req.user.id,
       },
+    });
+
+    // Record farm registration block on immutable hash-chained ledger (non-blocking)
+    appendImmutableLedgerEntry({
+      actorId: req.user.id,
+      farmerId: req.user.id,
+      eventType: 'PLANTED',
+      action: 'FARM_REGISTERED',
+      location: (location as any)?.address || name,
+      description: `Farmer registered farm "${name}" (${size} ha, certification: ${certification || 'STANDARD'}).`,
+      snapshot: {
+        farmId: farm.id,
+        farmName: name,
+        size,
+        certification: certification || 'STANDARD',
+      },
+    }).catch((err) => {
+      console.warn('[FarmController] Ledger farm creation note:', err?.message || err);
     });
 
     res.status(201).json({ 

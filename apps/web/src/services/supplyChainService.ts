@@ -78,4 +78,42 @@ export const supplyChainService = {
     const response = await api.get('/api/supply-chain/my-products');
     return response.data;
   },
+
+  /**
+   * ALL ROLES: Get every immutable blockchain transaction belonging to the logged-in user
+   */
+  getMyTransactions: async (params?: { search?: string; eventType?: string; limit?: number; offset?: number }) => {
+    const query = new URLSearchParams();
+    if (params?.search) query.set('search', params.search);
+    if (params?.eventType) query.set('eventType', params.eventType);
+    if (params?.limit !== undefined) query.set('limit', String(params.limit));
+    if (params?.offset !== undefined) query.set('offset', String(params.offset));
+    const response = await api.get(`/api/supply-chain/my-transactions?${query.toString()}`);
+    return response.data;
+  },
+
+  /**
+   * Verify hash-chain integrity across consecutive blocks
+   */
+  verifyChain: async () => {
+    const response = await api.get('/api/supply-chain/verify-chain');
+    return response.data;
+  },
+
+  /**
+   * ADMIN ONLY: List ALL registered users (FARMER, DISTRIBUTOR, CONSUMER, ADMIN) with ledger counts
+   */
+  getAdminUsers: async (role?: string) => {
+    const q = role ? `?role=${encodeURIComponent(role)}` : '';
+    const response = await api.get(`/api/supply-chain/admin/users${q}`);
+    return response.data;
+  },
+
+  /**
+   * ADMIN ONLY: Complete immutable blockchain transaction dossier for ANY user
+   */
+  getAdminUserAudit: async (userId: string) => {
+    const response = await api.get(`/api/supply-chain/admin/user/${encodeURIComponent(userId)}`);
+    return response.data;
+  },
 };

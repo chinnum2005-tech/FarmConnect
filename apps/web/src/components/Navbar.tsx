@@ -86,13 +86,13 @@ export default function Navbar({ user: propUser, onLogout: propLogout }: NavbarP
             <GlobalSearch />
 
 
-            {isLoggedIn && currentUser?.role === 'ADMIN' && (
+            {isLoggedIn && (
               <Link
                 to="/blockchain"
-                className="flex items-center gap-1.5 px-3 py-2 text-gray-600 dark:text-gray-300 hover:text-purple-600 dark:hover:text-purple-400 transition-colors font-medium text-sm whitespace-nowrap"
+                className="flex items-center gap-1.5 px-3 py-2 text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-900/20 hover:bg-purple-100 dark:hover:bg-purple-900/40 border border-purple-200 dark:border-purple-800 rounded-xl transition-colors font-semibold text-sm whitespace-nowrap"
               >
-                <Shield className="flex-shrink-0 h-4 w-4" />
-                <span className="hidden xl:inline whitespace-nowrap">Blockchain</span>
+                <Shield className="flex-shrink-0 h-4 w-4 text-purple-600 dark:text-purple-400" />
+                <span className="whitespace-nowrap">Blockchain</span>
               </Link>
             )}
 
@@ -204,9 +204,9 @@ export default function Navbar({ user: propUser, onLogout: propLogout }: NavbarP
           <div className="lg:hidden py-4 border-t border-gray-100 dark:border-gray-800">
             <div className="flex flex-col space-y-2 px-2">
               <GlobalSearch />
-              {isLoggedIn && currentUser?.role === 'ADMIN' && (
+              {isLoggedIn && (
                 <Link to="/blockchain" className="flex items-center gap-2 px-3 py-2.5 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 rounded-xl font-medium" onClick={() => setIsOpen(false)}>
-                  <Shield className="h-4 w-4 text-purple-600" /> Blockchain Explorer
+                  <Shield className="h-4 w-4 text-purple-600" /> Blockchain Ledger
                 </Link>
               )}
               {isLoggedIn && (currentUser?.role === 'CONSUMER' || location.pathname === '/marketplace') && (

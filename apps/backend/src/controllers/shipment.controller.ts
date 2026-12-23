@@ -288,6 +288,12 @@ export const updateShipmentStatus = async (req: AuthRequest, res: Response) => {
             cropId: item.product?.cropId || null,
             productId: item.productId,
             farmerId: originFarm?.userId || null,
+            consumerId: order.consumerId,
+            distributorId: req.user!.id,
+            orderId: order.id,
+            shipmentId: shipment.id,
+            action: status === 'PICKED_UP' ? 'SHIPMENT_PICKED_UP' : 'IN_TRANSIT_UPDATE',
+            amountInr: parseFloat((item.price * item.quantity).toFixed(2)),
             actorId: req.user!.id,
             eventType: 'SHIPPED',
             location: effectiveLoc,
@@ -299,23 +305,34 @@ export const updateShipmentStatus = async (req: AuthRequest, res: Response) => {
               shipmentId: shipment.id,
               shipmentStatus: status,
               location: effectiveLoc,
+              productName: item.product?.name || 'produce',
             },
           }).catch((err) => {
             console.warn('[Shipment] Immutable SHIPPED ledger note:', err?.message || err);
           });
         }
       } else if (status === 'DELIVERED') {
+        const hasRpcConfigured = Boolean(
+          process.env.POLYGON_RPC_URL || process.env.RPC_URL || process.env.BLOCKCHAIN_NETWORK
+        );
         for (const item of order.items) {
           const metadata = {
             orderId: order.id,
             shipmentId: shipment.id,
             deliveredAt: new Date().toISOString(),
+            productName: item.product?.name || 'produce',
           };
 
           appendImmutableLedgerEntry({
             cropId: item.product?.cropId || null,
             productId: item.productId,
             farmerId: originFarm?.userId || null,
+            consumerId: order.consumerId,
+            distributorId: req.user!.id,
+            orderId: order.id,
+            shipmentId: shipment.id,
+            action: 'ORDER_DELIVERED',
+            amountInr: parseFloat((item.price * item.quantity).toFixed(2)),
             actorId: req.user!.id,
             eventType: 'RECEIVED',
             location: effectiveLoc,
@@ -325,18 +342,20 @@ export const updateShipmentStatus = async (req: AuthRequest, res: Response) => {
             console.warn('[Shipment] Immutable RECEIVED ledger note:', err?.message || err);
           });
 
-          // Route delivery event through eventLifecycleService asynchronously for optional on-chain anchor
-          eventLifecycleService.recordAndPersistEvent({
-            batchId: item.productId,
-            productId: item.productId,
-            eventType: 'RECEIVED',
-            evidence: metadata,
-            actorId: req.user!.id,
-            location: effectiveLoc,
-            idempotencyKey: `idem-shipment-${shipment.id}-${item.productId}-DELIVERED`,
-          }).catch((err) => {
-            console.warn(`[Shipment] Blockchain anchoring unavailable for delivered product ${item.productId}:`, err);
-          });
+          // Route delivery event through eventLifecycleService only when RPC is configured (avoids duplicate unchained rows)
+          if (hasRpcConfigured) {
+            eventLifecycleService.recordAndPersistEvent({
+              batchId: item.productId,
+              productId: item.productId,
+              eventType: 'RECEIVED',
+              evidence: metadata,
+              actorId: req.user!.id,
+              location: effectiveLoc,
+              idempotencyKey: `idem-shipment-${shipment.id}-${item.productId}-DELIVERED`,
+            }).catch((err) => {
+              console.warn(`[Shipment] Blockchain anchoring unavailable for delivered product ${item.productId}:`, err);
+            });
+          }
         }
       }
     }
@@ -504,8 +523,48 @@ export const claimShipment = async (req: AuthRequest, res: Response) => {
     }
 
     const shipment = await prisma.shipment.findUnique({
-      where: { id: shipmentId }
+      where: { id: shipmentId },
+      include: {
+        order: {
+          include: {
+            items: {
+              include: {
+                product: { include: { crop: { include: { farm: true } } } },
+              },
+            },
+          },
+        },
+      },
     });
+
+    // Record immutable hash-chained ledger block when distributor claims a shipment
+    if (shipment?.order) {
+      const firstItem = shipment.order.items?.[0];
+      const originFarm = firstItem?.product?.crop?.farm;
+      appendImmutableLedgerEntry({
+        cropId: firstItem?.product?.cropId || null,
+        productId: firstItem?.productId || null,
+        farmerId: originFarm?.userId || null,
+        consumerId: shipment.order.consumerId,
+        distributorId: userId,
+        orderId: shipment.orderId,
+        shipmentId: shipment.id,
+        action: 'SHIPMENT_CLAIMED',
+        amountInr: parseFloat((shipment.order.totalPrice || 0).toFixed(2)),
+        actorId: userId,
+        eventType: 'SHIPPED',
+        location: shipment.currentLocation || getFarmAddress(originFarm),
+        description: `Distributor claimed Order #${shipment.orderId.slice(-6).toUpperCase()} for pickup from ${originFarm?.name || 'Origin Farm'}.`,
+        snapshot: {
+          shipmentId: shipment.id,
+          orderId: shipment.orderId,
+          productName: firstItem?.product?.name || 'produce',
+          itemsCount: shipment.order.items.length,
+        },
+      }).catch((err) => {
+        console.warn('[Shipment] Immutable SHIPMENT_CLAIMED ledger note:', err?.message || err);
+      });
+    }
 
     res.json({
       success: true,

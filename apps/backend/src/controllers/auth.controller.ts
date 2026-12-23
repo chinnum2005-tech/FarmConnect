@@ -6,6 +6,7 @@ import prisma from '../database/prisma';
 import { AppError } from '../middleware/errorHandler';
 import { AuthRequest } from '../middleware/auth';
 import { RegisterInput, LoginInput } from '../validators/schemas';
+import { appendImmutableLedgerEntry } from './supplyChain.controller';
 
 // Helper function to generate JWT tokens
 const generateToken = (user: { id: string; email: string; role: string }) => {
@@ -85,6 +86,25 @@ export const register = async (req: AuthRequest, res: Response, next: NextFuncti
     const cookieOptions = getCookieOptions();
     res.cookie('token', token, { ...cookieOptions, maxAge: 24 * 60 * 60 * 1000 });
     res.cookie('refreshToken', refreshToken, { ...cookieOptions, maxAge: 7 * 24 * 60 * 60 * 1000 });
+
+    // Record user onboarding block on immutable hash-chained ledger (non-blocking)
+    appendImmutableLedgerEntry({
+      actorId: user.id,
+      farmerId: user.role === 'FARMER' ? user.id : null,
+      consumerId: user.role === 'CONSUMER' ? user.id : null,
+      distributorId: user.role === 'DISTRIBUTOR' ? user.id : null,
+      eventType: 'QUALITY_CHECK',
+      action: 'USER_REGISTERED',
+      location: 'AgroTrace Identity Registry',
+      description: `New ${user.role} account registered for ${user.firstName} ${user.lastName}.`,
+      snapshot: {
+        role: user.role,
+        userName: `${user.firstName} ${user.lastName}`,
+        emailHash: '0x' + crypto.createHash('sha256').update(user.email.toLowerCase()).digest('hex'),
+      },
+    }).catch((err) => {
+      console.warn('[AuthController] Ledger registration note:', err?.message || err);
+    });
 
     res.status(201).json({
       success: true,

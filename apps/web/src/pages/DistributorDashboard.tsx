@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Truck, Package, MapPin, CheckCircle, Clock, TrendingUp, AlertCircle, LogOut, Store, BarChart3, Phone, RefreshCw, Navigation, UserCheck } from 'lucide-react';
+import { Truck, Package, MapPin, CheckCircle, Clock, TrendingUp, AlertCircle, LogOut, Store, BarChart3, Phone, RefreshCw, Navigation, UserCheck, Shield } from 'lucide-react';
 import MacDock, { DockItem } from '../components/ui/MacDock';
 import Card from '../components/Card';
 import Timeline from '../components/Timeline';
@@ -51,6 +51,11 @@ interface Shipment {
 interface SCEvent {
   id: string;
   eventType: string;
+  action?: string;
+  recordId?: string;
+  blockNumber?: number | null;
+  evidenceHash?: string | null;
+  productName?: string;
   timestamp: string;
   location?: string;
   product?: { name: string };
@@ -81,7 +86,7 @@ export default function DistributorDashboard() {
       const [shipmentsRes, availRes, eventsRes] = await Promise.all([
         shipmentService.getMyShipments(),
         shipmentService.getAvailableShipments(),
-        supplyChainService.getRecentEvents(10),
+        supplyChainService.getMyTransactions({ limit: 10 }),
       ]);
       if (shipmentsRes.success) setShipments(shipmentsRes.data || []);
       if (availRes.success) setAvailableShipments(availRes.data || []);
@@ -209,6 +214,7 @@ export default function DistributorDashboard() {
     { id: 'track', icon: MapPin, label: 'Track Shipments', gradient: 'linear-gradient(135deg,#f59e0b,#d97706)', onClick: () => window.location.href='/supply-chain' },
     { id: 'transit', icon: Truck, label: 'In Transit', gradient: 'linear-gradient(135deg,#10b981,#047857)', onClick: () => window.location.href='/supply-chain' },
     { id: 'history', icon: Clock, label: 'History', gradient: 'linear-gradient(135deg,#8b5cf6,#6d28d9)', onClick: () => window.location.href='/supply-chain' },
+    { id: 'blockchain', icon: Shield, label: 'Blockchain Ledger', gradient: 'linear-gradient(135deg,#6366f1,#4338ca)', onClick: () => window.location.href='/blockchain' },
     { id: 'delivery', icon: CheckCircle, label: 'Delivery Log', gradient: 'linear-gradient(135deg,#06b6d4,#0e7490)', onClick: () => window.location.href='/supply-chain' },
     { id: 'market', icon: Store, label: t('nav.marketplace'), gradient: 'linear-gradient(135deg,#ec4899,#be185d)', onClick: () => window.location.href='/marketplace' },
     { id: 'logout', icon: LogOut, label: t('nav.logout'), gradient: 'linear-gradient(135deg,#ef4444,#b91c1c)', onClick: () => { localStorage.removeItem('token'); localStorage.removeItem('user'); sessionStorage.clear(); window.location.href='/login'; } },
@@ -498,17 +504,28 @@ export default function DistributorDashboard() {
 
         {/* Supply Chain Timeline */}
         <div className="mt-8">
-          <Card title="Recent Supply Chain Events" icon={<TrendingUp className="h-6 w-6" />}>
+          <Card title="My Blockchain Transactions" icon={<Shield className="h-6 w-6 text-indigo-600" />}>
+            <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
+              <p className="text-xs text-gray-500">
+                Every shipment claim, pickup, transit update, and delivery you record is sealed in an immutable SHA-256 hash chain.
+              </p>
+              <a
+                href="/blockchain"
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 transition"
+              >
+                <Shield className="w-3.5 h-3.5" /> Open Full Blockchain Ledger
+              </a>
+            </div>
             {loading ? (
-              <div className="py-4 text-center text-gray-500">Loading events...</div>
+              <div className="py-4 text-center text-gray-500">Loading blockchain transactions...</div>
             ) : events.length === 0 ? (
-              <div className="py-4 text-center text-gray-500">No recent events recorded.</div>
+              <div className="py-4 text-center text-gray-500">No blockchain transactions recorded yet.</div>
             ) : (
               <Timeline events={events.map((evt, i) => ({
                 icon: evt.eventType === 'DELIVERED' || evt.eventType === 'RECEIVED' ? <CheckCircle className="h-8 w-8" /> :
                       evt.eventType === 'SHIPPED' ? <Truck className="h-8 w-8" /> : <Package className="h-8 w-8" />,
-                title: evt.eventType.replace('_', ' '),
-                description: `${evt.product?.name || 'Product'} at ${evt.location || 'Unknown Location'}`,
+                title: `${evt.blockNumber ? `Block #${evt.blockNumber} · ` : ''}${(evt.action || evt.eventType).replace(/_/g, ' ')}`,
+                description: `${evt.productName || evt.product?.name || 'Produce'} at ${evt.location || 'Unknown Location'}${evt.recordId ? ` • ${evt.recordId}` : ''}${evt.evidenceHash ? ` • Hash ${evt.evidenceHash.slice(0, 12)}...` : ''}`,
                 date: new Date(evt.timestamp).toLocaleString(),
                 status: i === 0 ? 'current' : 'completed'
               }))} />

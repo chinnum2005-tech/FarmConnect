@@ -170,6 +170,33 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
       return newOrder;
     });
 
+    // Record immutable hash-chained ledger block for order placement (consumer + farmer visibility)
+    for (const item of order.items) {
+      const originFarm = item.product?.crop?.farm;
+      appendImmutableLedgerEntry({
+        cropId: item.product?.cropId || null,
+        productId: item.productId,
+        farmerId: originFarm?.userId || null,
+        consumerId: userId,
+        orderId: order.id,
+        action: 'ORDER_PLACED',
+        amountInr: parseFloat((item.price * item.quantity).toFixed(2)),
+        actorId: userId,
+        eventType: 'RETAIL',
+        location: shippingAddress,
+        description: `Consumer placed Order #${order.id.slice(-6).toUpperCase()} for ${item.quantity}kg ${item.product?.name || 'produce'} (₹${(item.price * item.quantity).toFixed(2)}).`,
+        snapshot: {
+          orderTotalInr: parseFloat(order.totalPrice.toFixed(2)),
+          quantity: item.quantity,
+          unitPriceInr: item.price,
+          productName: item.product?.name || 'produce',
+          shippingAddress,
+        },
+      }).catch((err) => {
+        console.warn('[OrderController] Immutable ORDER_PLACED ledger note:', err?.message || err);
+      });
+    }
+
     // Create Stripe Checkout session
     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
     
@@ -813,6 +840,10 @@ export const updateOrderStatus = async (req: AuthRequest, res: Response) => {
           cropId: item.product?.cropId || null,
           productId: item.productId,
           farmerId: originFarm?.userId || req.user!.id,
+          consumerId: existingOrder.consumerId,
+          orderId,
+          action: 'ORDER_PACKED',
+          amountInr: parseFloat((item.price * item.quantity).toFixed(2)),
           actorId: req.user!.id,
           eventType: 'PACKAGED',
           location: pickupAddr,
@@ -822,11 +853,35 @@ export const updateOrderStatus = async (req: AuthRequest, res: Response) => {
             quantity: item.quantity,
             pickupAddress: pickupAddr,
             shippingAddress: existingOrder.shippingAddress,
+            productName: item.product?.name || 'produce',
           },
         }).catch((err) => {
           console.warn('[OrderController] Immutable PACKAGED ledger note:', err?.message || err);
         });
       }
+    } else if (status === 'CANCELLED') {
+      const firstItem = existingOrder.items?.[0];
+      const originFarm = firstItem?.product?.crop?.farm;
+      appendImmutableLedgerEntry({
+        cropId: firstItem?.product?.cropId || null,
+        productId: firstItem?.productId || null,
+        farmerId: originFarm?.userId || null,
+        consumerId: existingOrder.consumerId,
+        orderId,
+        action: 'ORDER_CANCELLED',
+        amountInr: parseFloat((existingOrder.totalPrice || 0).toFixed(2)),
+        actorId: req.user!.id,
+        eventType: 'QUALITY_CHECK',
+        location: existingOrder.shippingAddress || 'AgroTrace Marketplace',
+        description: `Order #${orderId.slice(-6).toUpperCase()} cancelled by ${req.user!.role} (₹${Number(existingOrder.totalPrice || 0).toFixed(2)}).`,
+        snapshot: {
+          orderId,
+          previousStatus: existingOrder.status,
+          cancelledByRole: req.user!.role,
+        },
+      }).catch((err) => {
+        console.warn('[OrderController] Immutable ORDER_CANCELLED ledger note:', err?.message || err);
+      });
     }
 
     res.json({

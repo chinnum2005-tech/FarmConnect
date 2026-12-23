@@ -3,6 +3,7 @@ import Stripe from 'stripe';
 import prisma from '../database/prisma';
 import { blockchainService } from '../services/blockchain.service';
 import { eventLifecycleService } from '../services/eventLifecycle.service';
+import { appendImmutableLedgerEntry } from './supplyChain.controller';
 
 let stripe: Stripe | undefined;
 if (process.env.STRIPE_SECRET_KEY) {
@@ -84,7 +85,15 @@ export const handleStripeWebhook = async (req: Request, res: Response) => {
 export async function processSuccessfulPayment(orderId: string, session: Stripe.Checkout.Session, userId: string) {
   const order = await prisma.order.findUnique({
     where: { id: orderId },
-    include: { items: { include: { product: true } } }
+    include: {
+      items: {
+        include: {
+          product: {
+            include: { crop: { include: { farm: true } } },
+          },
+        },
+      },
+    },
   });
 
   if (!order) {
@@ -203,30 +212,59 @@ export async function processSuccessfulPayment(orderId: string, session: Stripe.
     }
   }
 
-  // Record supply chain events via eventLifecycleService asynchronously (non-blocking)
+  // Record immutable hash-chained ledger entries + optional on-chain anchor asynchronously (non-blocking)
   setImmediate(() => {
     (async () => {
-      for (const item of order.items) {
-        try {
-          const metadata = {
-            orderId: order.id,
-            quantity: item.quantity,
-            amount: item.price * item.quantity,
-          };
+      const hasRpcConfigured = Boolean(
+        process.env.POLYGON_RPC_URL || process.env.RPC_URL || process.env.BLOCKCHAIN_NETWORK
+      );
 
-          await eventLifecycleService.recordAndPersistEvent({
-            batchId: item.productId,
+      for (const item of order.items) {
+        const originFarm = (item.product as any)?.crop?.farm;
+        const lineAmount = parseFloat((item.price * item.quantity).toFixed(2));
+        const metadata = {
+          orderId: order.id,
+          quantity: item.quantity,
+          amount: lineAmount,
+          paymentIntentId: (session.payment_intent as string) || null,
+          productName: item.product?.name || 'produce',
+        };
+
+        try {
+          await appendImmutableLedgerEntry({
+            cropId: item.product?.cropId || null,
             productId: item.productId,
-            eventType: 'SOLD',
-            evidence: metadata,
+            farmerId: originFarm?.userId || null,
+            consumerId: userId,
+            orderId: order.id,
+            action: 'PAYMENT_CONFIRMED',
+            amountInr: lineAmount,
             actorId: userId,
+            eventType: 'SOLD',
             location: order.shippingAddress,
-            idempotencyKey: `idem-payment-${order.id}-${item.productId}`,
+            description: `Payment confirmed (₹${lineAmount.toFixed(2)}) for ${item.quantity}kg ${item.product?.name || 'produce'} in Order #${order.id.slice(-6).toUpperCase()}.`,
+            snapshot: metadata,
           });
-        } catch (lifecycleErr) {
-          // If blockchain submission is unavailable, eventLifecycleService preserves
-          // the database event record without inventing a transaction hash or confirmation.
-          console.warn(`[Payment] Blockchain anchoring unavailable for product ${item.productId}:`, lifecycleErr);
+        } catch (ledgerErr) {
+          console.warn(`[Payment] Immutable ledger append warning for product ${item.productId}:`, ledgerErr);
+        }
+
+        if (hasRpcConfigured) {
+          try {
+            await eventLifecycleService.recordAndPersistEvent({
+              batchId: item.productId,
+              productId: item.productId,
+              eventType: 'SOLD',
+              evidence: metadata,
+              actorId: userId,
+              location: order.shippingAddress,
+              idempotencyKey: `idem-payment-${order.id}-${item.productId}`,
+            });
+          } catch (lifecycleErr) {
+            // If blockchain submission is unavailable, eventLifecycleService preserves
+            // the database event record without inventing a transaction hash or confirmation.
+            console.warn(`[Payment] Blockchain anchoring unavailable for product ${item.productId}:`, lifecycleErr);
+          }
         }
       }
     })();

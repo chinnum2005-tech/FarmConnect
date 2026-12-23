@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { authService, farmService } from '../services';
 import FarmerOnboardingWizard from '../components/FarmerOnboardingWizard';
+import UserBlockchainLedger from '../components/UserBlockchainLedger';
 import { soilIntelligenceService, SoilIntelligenceResult } from '../services/soilIntelligenceService';
 import { toast } from '../components/Toast';
 
@@ -538,6 +539,21 @@ export default function Profile() {
 
             </form>
           </div>
+        </motion.div>
+
+        {/* Personal Immutable Blockchain Transaction Ledger (ALL ROLES) */}
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.25 }}
+          className="mt-8"
+        >
+          <UserBlockchainLedger
+            title="My Blockchain Transactions"
+            subtitle="Every action tied to your account — registration, farm/crop updates, orders, payments, packing, pickup, transit, and deliveries — sealed into an immutable SHA-256 hash chain."
+            compact
+            pageSize={6}
+          />
         </motion.div>
       </div>
 

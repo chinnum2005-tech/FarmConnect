@@ -400,9 +400,7 @@ export default function Marketplace() {
   const dockItems: DockItem[] = [
     { id: 'market',    icon: Store,         label: t('nav.marketplace'), active: true, gradient: 'linear-gradient(135deg,#06b6d4,#0e7490)',  onClick: () => window.location.href='/marketplace' },
     { id: 'orders',    icon: ShoppingCart,  label: 'My Orders',                  gradient: 'linear-gradient(135deg,#f59e0b,#d97706)',  onClick: handleTrackOrder },
-    ...(currentUser?.role === 'ADMIN'
-      ? [{ id: 'blockchain', icon: Shield, label: 'Blockchain', gradient: 'linear-gradient(135deg,#8b5cf6,#6d28d9)', onClick: () => window.location.href='/blockchain' }]
-      : []),
+    { id: 'blockchain',icon: Shield,        label: 'Blockchain Ledger',          gradient: 'linear-gradient(135deg,#8b5cf6,#6d28d9)',  onClick: () => window.location.href='/blockchain' },
     { id: 'chatbot',   icon: MessageCircle, label: 'AgroBot AI',                gradient: 'linear-gradient(135deg,#3b82f6,#1d4ed8)',  onClick: () => window.location.href='/chatbot' },
     { id: 'gallery',   icon: Camera,        label: 'Farm Gallery',              gradient: 'linear-gradient(135deg,#0ea5e9,#0369a1)',  onClick: () => window.location.href='/gallery' },
     { id: 'logout',    icon: LogOut,        label: t('nav.logout'),              gradient: 'linear-gradient(135deg,#ef4444,#b91c1c)',  onClick: () => { localStorage.removeItem('token'); localStorage.removeItem('user'); sessionStorage.clear(); window.location.href='/login'; } },
@@ -463,7 +461,16 @@ export default function Marketplace() {
       
       {/* Hero Section */}
       <section className="bg-gradient-to-r from-primary to-primary-light text-white py-16 relative">
-        <div className="absolute top-4 right-4 sm:top-8 sm:right-8 z-10 flex items-center gap-2.5">
+        <div className="absolute top-4 right-4 sm:top-8 sm:right-8 z-10 flex items-center gap-2.5 flex-wrap justify-end">
+          {isAuthenticated && (
+            <button
+              onClick={() => navigate('/blockchain')}
+              className="flex items-center gap-2 px-4 py-2.5 bg-indigo-950/90 hover:bg-indigo-900 text-white border border-indigo-300/40 rounded-full font-bold text-sm shadow-lg transition-colors"
+            >
+              <Shield className="h-4 w-4 text-indigo-300" />
+              <span>Blockchain Ledger</span>
+            </button>
+          )}
           <button
             onClick={handleTrackOrder}
             className="flex items-center gap-2 px-4 py-2.5 bg-white text-emerald-800 hover:bg-emerald-50 rounded-full font-bold text-sm shadow-lg transition-colors"
@@ -918,6 +925,16 @@ export default function Marketplace() {
                 </p>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    setShowMyOrdersModal(false);
+                    navigate('/blockchain');
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold flex items-center gap-1.5 transition border border-indigo-200"
+                >
+                  <Shield className="w-3.5 h-3.5" />
+                  Blockchain Ledger
+                </button>
                 <button
                   onClick={() => loadMyOrders(false)}
                   className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold flex items-center gap-1.5 transition"
