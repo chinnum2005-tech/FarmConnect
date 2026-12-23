@@ -479,15 +479,21 @@ export default function FarmerDashboard() {
     };
   });
 
-  // Show top 5 crops by land area with real crop names (no "OTHER" slices)
-  const cropDistribution = crops
-    .map(crop => ({
-      name: getShortCropName(crop),
-      value: Number(crop.area) || 0,
-    }))
-    .filter(item => item.value > 0)
-    .sort((a, b) => b.value - a.value)
-    .slice(0, 5);
+  // Only show ACTIVE (non-harvested) crops + explicit "Empty / Ready to Plant" free land slice!
+  const cropDistribution = [
+    ...activeCropsList
+      .map(crop => ({
+        name: getShortCropName(crop),
+        value: Number(crop.area) || 0,
+        isEmpty: false,
+      }))
+      .filter(item => item.value > 0)
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 5),
+    ...(availableLandArea > 0
+      ? [{ name: 'Empty / Ready to Plant', value: availableLandArea, isEmpty: true }]
+      : []),
+  ];
 
   const revenueData = [
     { month: 'Jan', revenue: 12000 },
@@ -787,29 +793,189 @@ export default function FarmerDashboard() {
                   <PieChart className="h-6 w-6 text-purple-600" />
                   {t('dashboard.landDistribution')} (ha)
                 </h3>
-                <p className="text-xs text-gray-500 mb-4">Top 5 crops allocated by cultivated hectares across your fields.</p>
+                <p className="text-xs text-gray-500 mb-3">
+                  Live allocation of <strong>{totalFarmSize.toFixed(1)} ha</strong>: {usedLandArea.toFixed(1)} ha active • <strong className="text-emerald-700">{availableLandArea.toFixed(1)} ha empty & ready to plant</strong>.
+                </p>
                 <ResponsiveContainer width="100%" height={280}>
                   <RechartsPie>
                     <Pie
-                      data={cropDistribution.length > 0 ? cropDistribution : [{ name: 'No Crops', value: 1 }]}
+                      data={cropDistribution.length > 0 ? cropDistribution : [{ name: 'Empty / Ready to Plant', value: Math.max(1, totalFarmSize), isEmpty: true }]}
                       cx="50%"
                       cy="45%"
                       labelLine={false}
-                      label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
+                      label={({ name, value }) => `${name}: ${Number(value).toFixed(1)} ha`}
                       outerRadius={82}
                       fill="#8884d8"
                       dataKey="value"
                     >
-                      {cropDistribution.map((_, index) => (
-                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                      {(cropDistribution.length > 0 ? cropDistribution : [{ name: 'Empty / Ready to Plant', value: Math.max(1, totalFarmSize), isEmpty: true }]).map((entry: any, index) => (
+                        <Cell
+                          key={`cell-${index}`}
+                          fill={entry.isEmpty ? '#bbf7d0' : COLORS[index % COLORS.length]}
+                          stroke={entry.isEmpty ? '#16a34a' : '#ffffff'}
+                          strokeWidth={entry.isEmpty ? 2 : 1}
+                        />
                       ))}
                     </Pie>
-                    <RechartsTooltip formatter={(value: any) => [`${Number(value).toFixed(1)} ha`, 'Area']} />
+                    <RechartsTooltip formatter={(value: any, name: any) => [`${Number(value).toFixed(2)} ha`, name]} />
                     <Legend wrapperStyle={{ fontSize: '12px' }} />
                   </RechartsPie>
                 </ResponsiveContainer>
               </motion.div>
             </div>
+
+            {/* Dedicated Field & Land Allocation Manager */}
+            <motion.div
+              initial={{ opacity: 0, y: 16 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="mb-8 bg-white rounded-3xl p-6 shadow-lg border border-gray-100"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+                <div>
+                  <h3 className="text-xl font-bold text-gray-800 flex items-center gap-2">
+                    <MapPin className="h-5 w-5 text-emerald-600" />
+                    Field & Land Allocation Manager
+                  </h3>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Every harvested crop automatically frees its hectares back to <strong>Empty / Ready to Plant</strong>. Manage all plots and harvest updates here.
+                  </p>
+                </div>
+                <button
+                  onClick={() => {
+                    setNewCropForm(prev => ({
+                      ...prev,
+                      area: availableLandArea > 0 ? Math.min(2, availableLandArea) : 0,
+                    }));
+                    setIsAddCropModalOpen(true);
+                  }}
+                  disabled={availableLandArea <= 0}
+                  className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow transition whitespace-nowrap ${
+                    availableLandArea > 0
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                      : 'bg-gray-200 text-gray-500 cursor-not-allowed'
+                  }`}
+                >
+                  <Plus className="w-4 h-4" />
+                  {availableLandArea > 0
+                    ? `Plant New Crop (${availableLandArea.toFixed(1)} ha free)`
+                    : 'No Empty Land Available'}
+                </button>
+              </div>
+
+              {/* Live Land Summary Bar */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3">
+                  <p className="text-[11px] font-semibold text-slate-500 uppercase">Total Farm</p>
+                  <p className="text-xl font-black text-slate-900">{totalFarmSize.toFixed(1)} ha</p>
+                </div>
+                <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3">
+                  <p className="text-[11px] font-semibold text-amber-700 uppercase">Currently Planted</p>
+                  <p className="text-xl font-black text-amber-900">{usedLandArea.toFixed(1)} ha</p>
+                </div>
+                <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-3">
+                  <p className="text-[11px] font-semibold text-emerald-700 uppercase">Empty / Ready to Plant</p>
+                  <p className="text-xl font-black text-emerald-900">{availableLandArea.toFixed(1)} ha</p>
+                </div>
+                <div className="bg-blue-50 border border-blue-200 rounded-2xl p-3">
+                  <p className="text-[11px] font-semibold text-blue-700 uppercase">Harvested (Freed)</p>
+                  <p className="text-xl font-black text-blue-900">{harvestedFreedArea.toFixed(1)} ha</p>
+                </div>
+              </div>
+
+              {/* Visual Progress Bar */}
+              <div className="w-full h-4 bg-emerald-100 rounded-full overflow-hidden border border-emerald-200 mb-5 flex">
+                <div
+                  className="h-full bg-amber-500 transition-all duration-500"
+                  style={{ width: `${Math.min(100, totalFarmSize > 0 ? (usedLandArea / totalFarmSize) * 100 : 0)}%` }}
+                  title={`Planted: ${usedLandArea.toFixed(1)} ha`}
+                />
+              </div>
+
+              {/* All Planted Crops & Land Status Table */}
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-gray-50 text-gray-600 text-[11px] uppercase tracking-wider">
+                      <th className="p-3 font-bold rounded-l-xl">Crop Batch</th>
+                      <th className="p-3 font-bold">Land Allocated</th>
+                      <th className="p-3 font-bold">Status</th>
+                      <th className="p-3 font-bold text-right rounded-r-xl">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 text-sm">
+                    {crops.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="p-6 text-center text-gray-500 text-xs">
+                          All {totalFarmSize.toFixed(1)} ha are empty and ready to plant.
+                        </td>
+                      </tr>
+                    ) : (
+                      [...activeCropsList, ...harvestedCropsList].map((crop) => {
+                        const isHarvested = crop.growthStage === 'HARVESTED';
+                        return (
+                          <tr key={crop.id} className="hover:bg-gray-50/70 transition-colors">
+                            <td className="p-3">
+                              <div className="flex items-center gap-3">
+                                <img
+                                  src={getProductImageUrl({ name: crop.name, cropType: crop.type, imageUrl: crop.imageUrl })}
+                                  alt={crop.name}
+                                  className="w-10 h-10 rounded-xl object-cover bg-gray-100 flex-shrink-0"
+                                />
+                                <div>
+                                  <p className="font-bold text-gray-900">{crop.name}</p>
+                                  <p className="text-[11px] text-gray-500">{crop.variety || crop.type}</p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="p-3">
+                              {isHarvested ? (
+                                <div>
+                                  <span className="font-bold text-emerald-700">0 ha occupied</span>
+                                  <span className="block text-[11px] text-gray-400">
+                                    (was {Number(crop.area || 0).toFixed(1)} ha — freed)
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="font-bold text-amber-800">{Number(crop.area || 0).toFixed(1)} ha occupied</span>
+                              )}
+                            </td>
+                            <td className="p-3">
+                              {isHarvested ? (
+                                <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">
+                                  ✓ Harvested — Land Empty
+                                </span>
+                              ) : (
+                                <span className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${getGrowthStageColor(crop.growthStage)}`}>
+                                  {crop.growthStage.replace(/_/g, ' ')}
+                                </span>
+                              )}
+                            </td>
+                            <td className="p-3 text-right">
+                              {isHarvested ? (
+                                <button
+                                  onClick={() => navigate('/marketplace')}
+                                  className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold border border-emerald-200 transition"
+                                >
+                                  Live in Market
+                                </button>
+                              ) : (
+                                <button
+                                  onClick={() => openHarvestModal(crop)}
+                                  className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white text-xs font-bold shadow-sm transition inline-flex items-center gap-1"
+                                >
+                                  <Camera className="w-3.5 h-3.5" />
+                                  Harvest & Free {Number(crop.area || 0).toFixed(1)} ha
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </motion.div>
 
             {/* AI Crop Recommendation Component */}
             <CropRecommendationCard

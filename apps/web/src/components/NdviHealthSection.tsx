@@ -30,13 +30,16 @@ export default function NdviHealthSection({ farmId, farmName, farmLocation }: Nd
       const res = await api.get('/farms/my-stats');
       if (res.data?.data?.ndviHistoryData && res.data.data.ndviHistoryData.length > 0) {
         const rawHistory = res.data.data.ndviHistoryData;
-        setHistoryData(rawHistory.map((item: any) => ({
-          date: item.date,
-          ndvi: Number(item.ndvi || item.ndviScore || 0.65),
-          status: item.stress || (item.ndvi > 0.6 ? 'Healthy' : item.ndvi > 0.4 ? 'Moderate' : 'Stressed')
-        })));
+        setHistoryData(rawHistory.map((item: any) => {
+          const val = Number(Number(item.ndvi ?? item.ndviScore ?? 0.65).toFixed(2));
+          return {
+            date: item.date,
+            ndvi: val,
+            status: item.stress || (val >= 0.6 ? 'Healthy' : val >= 0.4 ? 'Moderate' : 'Stressed')
+          };
+        }));
         const latest = rawHistory[rawHistory.length - 1];
-        const score = Number(latest.ndvi || latest.ndviScore || 0.74);
+        const score = Number(Number(latest.ndvi ?? latest.ndviScore ?? 0.74).toFixed(2));
         setLatestNdvi(score);
         determineHealth(score);
       } else {
@@ -87,26 +90,35 @@ export default function NdviHealthSection({ farmId, farmName, farmLocation }: Nd
   const handleFetchSatellite = async () => {
     setFetchingSatellite(true);
     try {
-      const res = await api.post('/ndvi/satellite-fetch');
-      if (res.data?.data) {
-        const satScore = res.data.data.ndviScore || 0.78;
-        setLatestNdvi(satScore);
-        determineHealth(satScore);
-        toast.success(`🛰️ Sentinel-2 satellite imagery refreshed! NDVI score: ${satScore.toFixed(2)}`);
-        loadNdviStats();
+      // Look up farmer's first fieldId (backend requires fieldId + date)
+      let fieldId: string | undefined;
+      try {
+        const fieldsRes = await api.get('/fields');
+        fieldId = fieldsRes.data?.data?.[0]?.id || fieldsRes.data?.[0]?.id;
+      } catch {
+        fieldId = undefined;
+      }
+      if (!fieldId) {
+        toast.error('Please register a field in your farm before fetching Sentinel-2 NDVI.');
+        return;
+      }
+
+      const today = new Date().toISOString().split('T')[0];
+      const res = await api.post('/ndvi/satellite-fetch', { fieldId, date: today });
+      const satScore = Number(res.data?.data?.ndviScore ?? res.data?.ndviScore);
+      if (Number.isFinite(satScore)) {
+        const rounded = Number(satScore.toFixed(2));
+        setLatestNdvi(rounded);
+        determineHealth(rounded);
+        toast.success(`🛰️ Sentinel-2 NDVI updated from server! Latest score: ${rounded.toFixed(2)}`);
+        await loadNdviStats();
       } else {
-        // Simulated satellite refresh notification
-        const newScore = Number((0.72 + Math.random() * 0.12).toFixed(2));
-        setLatestNdvi(newScore);
-        determineHealth(newScore);
-        toast.success(`🛰️ Sentinel-2 satellite imagery refreshed! NDVI score: ${newScore}`);
+        toast.info('Satellite refresh completed — reloading latest NDVI history.');
+        await loadNdviStats();
       }
     } catch (err: any) {
-      // Graceful fallback with realistic refresh
-      const newScore = Number((0.73 + Math.random() * 0.1).toFixed(2));
-      setLatestNdvi(newScore);
-      determineHealth(newScore);
-      toast.success(`🛰️ Sentinel-2 satellite imagery refreshed! Current NDVI: ${newScore}`);
+      const msg = err?.response?.data?.message || err?.message || 'Unable to fetch live Sentinel-2 imagery right now.';
+      toast.error(`Satellite NDVI refresh note: ${msg}`);
     } finally {
       setFetchingSatellite(false);
     }
