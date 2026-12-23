@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { motion } from 'framer-motion';
 import MacDock, { DockItem } from '../components/ui/MacDock';
@@ -16,6 +17,7 @@ import api from '../services/api';
 const COLORS = ['#16a34a', '#f59e0b', '#3b82f6', '#ef4444', '#8b5cf6', '#ec4899'];
 
 export default function AdminDashboard() {
+  const { t } = useTranslation();
   const [stats, setStats] = useState({
     totalUsers: 0,
     totalFarms: 0,
@@ -71,7 +73,7 @@ export default function AdminDashboard() {
   ];
 
   const dockItems: DockItem[] = [
-    { id: 'dashboard', icon: BarChart3,  label: 'Dashboard',     active: true, gradient: 'linear-gradient(135deg,#3b82f6,#1d4ed8)',   onClick: () => window.location.href='/admin/dashboard' },
+    { id: 'dashboard', icon: BarChart3,  label: t('nav.dashboard'), active: true, gradient: 'linear-gradient(135deg,#3b82f6,#1d4ed8)',   onClick: () => window.location.href='/admin/dashboard' },
     { id: 'users',     icon: Users,      label: 'Users',         badge: 3,     gradient: 'linear-gradient(135deg,#22c55e,#15803d)',   onClick: () => window.location.href='/admin/users' },
     { id: 'farms',     icon: MapPin,     label: 'Farms',                       gradient: 'linear-gradient(135deg,#10b981,#047857)',   onClick: () => window.location.href='/admin/farms' },
     { id: 'products',  icon: Package,    label: 'Products',                    gradient: 'linear-gradient(135deg,#f59e0b,#d97706)',   onClick: () => window.location.href='/admin/products' },
@@ -79,7 +81,7 @@ export default function AdminDashboard() {
     { id: 'verify',    icon: Eye,        label: 'Verifications',               gradient: 'linear-gradient(135deg,#ec4899,#be185d)',   onClick: () => window.location.href='/admin/verifications' },
     { id: 'blockchain',icon: Shield,     label: 'Blockchain Ledger',           gradient: 'linear-gradient(135deg,#6366f1,#4338ca)',   onClick: () => window.location.href='/blockchain' },
     { id: 'settings',  icon: Settings,   label: 'Settings',                    gradient: 'linear-gradient(135deg,#64748b,#334155)',   onClick: () => window.location.href='/admin/settings' },
-    { id: 'logout',    icon: LogOut,     label: 'Logout',                      gradient: 'linear-gradient(135deg,#ef4444,#b91c1c)',   onClick: () => { localStorage.removeItem('token'); localStorage.removeItem('user'); sessionStorage.clear(); window.location.href='/login'; } },
+    { id: 'logout',    icon: LogOut,     label: t('nav.logout'),                 gradient: 'linear-gradient(135deg,#ef4444,#b91c1c)',   onClick: () => { localStorage.removeItem('token'); localStorage.removeItem('user'); sessionStorage.clear(); window.location.href='/login'; } },
   ];
 
   const user = { firstName: 'Admin', lastName: 'User', role: 'ADMIN' };

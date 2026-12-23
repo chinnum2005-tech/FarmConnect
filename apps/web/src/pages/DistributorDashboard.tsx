@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { motion } from 'framer-motion';
 import { Truck, Package, MapPin, CheckCircle, Clock, TrendingUp, AlertCircle, LogOut, Store, BarChart3 } from 'lucide-react';
 import MacDock, { DockItem } from '../components/ui/MacDock';
@@ -38,6 +39,7 @@ interface SCEvent {
 }
 
 export default function DistributorDashboard() {
+  const { t } = useTranslation();
   const [shipments, setShipments] = useState<Shipment[]>([]);
   const [events, setEvents] = useState<SCEvent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -161,9 +163,9 @@ export default function DistributorDashboard() {
     { id: 'track',      icon: MapPin,       label: 'Track Shipments',            gradient: 'linear-gradient(135deg,#f59e0b,#d97706)',  onClick: () => window.location.href='/supply-chain' },
     { id: 'transit',    icon: Truck,        label: 'In Transit',                 gradient: 'linear-gradient(135deg,#10b981,#047857)',  onClick: () => window.location.href='/supply-chain' },
     { id: 'history',    icon: Clock,        label: 'History',                    gradient: 'linear-gradient(135deg,#8b5cf6,#6d28d9)',  onClick: () => window.location.href='/supply-chain' },
-    { id: 'blockchain', icon: CheckCircle,  label: 'Blockchain Log',             gradient: 'linear-gradient(135deg,#06b6d4,#0e7490)',  onClick: () => window.location.href='/supply-chain' },
-    { id: 'market',     icon: Store,        label: 'Marketplace',                gradient: 'linear-gradient(135deg,#ec4899,#be185d)',  onClick: () => window.location.href='/marketplace' },
-    { id: 'logout',     icon: LogOut,       label: 'Logout',                     gradient: 'linear-gradient(135deg,#ef4444,#b91c1c)',  onClick: () => { localStorage.removeItem('token'); localStorage.removeItem('user'); sessionStorage.clear(); window.location.href='/login'; } },
+    { id: 'delivery',   icon: CheckCircle,  label: 'Delivery Log',               gradient: 'linear-gradient(135deg,#06b6d4,#0e7490)',  onClick: () => window.location.href='/supply-chain' },
+    { id: 'market',     icon: Store,        label: t('nav.marketplace'),         gradient: 'linear-gradient(135deg,#ec4899,#be185d)',  onClick: () => window.location.href='/marketplace' },
+    { id: 'logout',     icon: LogOut,       label: t('nav.logout'),              gradient: 'linear-gradient(135deg,#ef4444,#b91c1c)',  onClick: () => { localStorage.removeItem('token'); localStorage.removeItem('user'); sessionStorage.clear(); window.location.href='/login'; } },
   ];
 
   return (
@@ -176,7 +178,7 @@ export default function DistributorDashboard() {
           className="mb-8"
         >
           <h2 className="text-3xl font-bold text-accent mb-2">
-            Transport Dashboard 🚚
+            {t('howItWorks.step2')} — {t('nav.dashboard')} 🚚
           </h2>
           <p className="text-gray-600">Manage shipments and update supply chain events</p>
         </motion.div>

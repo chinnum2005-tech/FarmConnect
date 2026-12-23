@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import MacDock, { DockItem } from '../components/ui/MacDock';
 import { 
@@ -46,6 +47,7 @@ const COLORS = ['#16a34a', '#f59e0b', '#3b82f6', '#ef4444', '#8b5cf6', '#06b6d4'
 
 export default function FarmerDashboard() {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const [crops, setCrops] = useState<any[]>([]);
   const [farm, setFarm] = useState<any>(null);
   const [loading, setLoading] = useState(true);
@@ -464,13 +466,13 @@ export default function FarmerDashboard() {
   ];
 
   const dockItems: DockItem[] = [
-    { id: 'dashboard', icon: Leaf,         label: 'Dashboard',    active: activeTab === 'overview', gradient: 'linear-gradient(135deg,#22c55e,#15803d)',  onClick: () => setActiveTab('overview') },
+    { id: 'dashboard', icon: Leaf,         label: t('nav.dashboard'), active: activeTab === 'overview', gradient: 'linear-gradient(135deg,#22c55e,#15803d)',  onClick: () => setActiveTab('overview') },
     { id: 'crops',     icon: Package,      label: 'Crops',        active: activeTab === 'crops',    gradient: 'linear-gradient(135deg,#f59e0b,#d97706)',  onClick: () => setActiveTab('crops') },
     { id: 'ndvi',      icon: Satellite,    label: 'Satellite NDVI',active: activeTab === 'ndvi',    gradient: 'linear-gradient(135deg,#059669,#047857)',  onClick: () => setActiveTab('ndvi') },
     { id: 'advisory',  icon: Sparkles,     label: 'AI Advisory',  active: activeTab === 'recommendations', gradient: 'linear-gradient(135deg,#8b5cf6,#6d28d9)', onClick: () => setActiveTab('recommendations') },
     { id: 'weather',   icon: Sun,          label: 'Weather AI',                gradient: 'linear-gradient(135deg,#3b82f6,#1d4ed8)',  onClick: () => window.location.href='/weather' },
-    { id: 'market',    icon: Store,        label: 'Marketplace',               gradient: 'linear-gradient(135deg,#06b6d4,#0e7490)',  onClick: () => window.location.href='/marketplace' },
-    { id: 'logout',    icon: LogOut,       label: 'Logout',                    gradient: 'linear-gradient(135deg,#ef4444,#b91c1c)',  onClick: () => { localStorage.removeItem('token'); localStorage.removeItem('user'); sessionStorage.clear(); window.location.href='/login'; } },
+    { id: 'market',    icon: Store,        label: t('nav.marketplace'),          gradient: 'linear-gradient(135deg,#06b6d4,#0e7490)',  onClick: () => window.location.href='/marketplace' },
+    { id: 'logout',    icon: LogOut,       label: t('nav.logout'),               gradient: 'linear-gradient(135deg,#ef4444,#b91c1c)',  onClick: () => { localStorage.removeItem('token'); localStorage.removeItem('user'); sessionStorage.clear(); window.location.href='/login'; } },
   ];
 
   if (loading) {
@@ -522,7 +524,7 @@ export default function FarmerDashboard() {
         >
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
             <div>
-              <h1 className="text-3xl sm:text-4xl font-bold mb-2">Welcome back, {userName}! 👨‍🌾</h1>
+              <h1 className="text-3xl sm:text-4xl font-bold mb-2">{t('dashboard.welcome')}, {userName}! 👨‍🌾</h1>
               <p className="text-green-100 text-lg font-medium">{farm?.name || 'Farm Dashboard'}</p>
               <div className="flex flex-wrap items-center gap-4 mt-3 text-green-50 text-xs sm:text-sm">
                 <span className="flex items-center gap-1.5 bg-black/20 px-3 py-1 rounded-full">
@@ -628,10 +630,10 @@ export default function FarmerDashboard() {
             {/* Stats Cards */}
             <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-6 mb-8">
               {[
-                { title: 'Total Crops', value: stats.totalCrops, subValue: 'active batches', icon: Package, color: 'from-green-600 to-emerald-700' },
-                { title: 'Total Area', value: `${stats.totalArea} ha`, subValue: 'cultivated land', icon: Leaf, color: 'from-blue-600 to-cyan-700' },
-                { title: 'Est. Yield', value: `${(stats.estimatedYield / 1000).toFixed(1)}K kg`, subValue: 'expected harvest', icon: TrendingUp, color: 'from-amber-500 to-orange-600' },
-                { title: 'Est. Revenue', value: `₹${(stats.totalRevenue / 100).toFixed(0)}`, subValue: 'settled orders', icon: DollarSign, color: 'from-purple-600 to-indigo-700' },
+                { title: t('dashboard.totalCrops'), value: stats.totalCrops, subValue: 'active batches', icon: Package, color: 'from-green-600 to-emerald-700' },
+                { title: t('dashboard.totalArea'), value: `${stats.totalArea} ha`, subValue: 'cultivated land', icon: Leaf, color: 'from-blue-600 to-cyan-700' },
+                { title: t('dashboard.estYield'), value: `${(stats.estimatedYield / 1000).toFixed(1)}K kg`, subValue: 'expected harvest', icon: TrendingUp, color: 'from-amber-500 to-orange-600' },
+                { title: t('dashboard.estRevenue'), value: `₹${(stats.totalRevenue / 100).toFixed(0)}`, subValue: 'settled orders', icon: DollarSign, color: 'from-purple-600 to-indigo-700' },
               ].map((stat, index) => (
                 <motion.div
                   key={index}
@@ -664,7 +666,7 @@ export default function FarmerDashboard() {
                   <div className="flex items-center justify-between mb-2">
                     <h3 className="text-xl font-bold text-gray-800 flex items-center gap-2">
                       <BarChart3 className="h-6 w-6 text-blue-600" />
-                      Yield Prediction by Crop
+                      {t('dashboard.yieldPrediction')}
                     </h3>
                     <span className="text-xs px-2.5 py-1 bg-purple-100 text-purple-800 font-semibold rounded-full flex items-center gap-1">
                       <Sparkles className="h-3.5 w-3.5" /> LightGBM AI
@@ -710,7 +712,7 @@ export default function FarmerDashboard() {
               >
                 <h3 className="text-xl font-bold text-gray-800 mb-2 flex items-center gap-2">
                   <PieChart className="h-6 w-6 text-purple-600" />
-                  Land Distribution (ha)
+                  {t('dashboard.landDistribution')} (ha)
                 </h3>
                 <p className="text-xs text-gray-500 mb-4">Top 5 crops allocated by cultivated hectares across your fields.</p>
                 <ResponsiveContainer width="100%" height={280}>
@@ -775,7 +777,7 @@ export default function FarmerDashboard() {
               <div>
                 <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
                   <Package className="h-6 w-6 text-green-600" />
-                  Your Cultivated Crops & Yield Regressor
+                  {t('dashboard.yourCrops')}
                 </h2>
                 <p className="text-xs text-gray-500 mt-0.5">
                   Input your initial yield estimate, then trigger the LightGBM AI regression button to calculate multimodal forecasts.
@@ -794,7 +796,7 @@ export default function FarmerDashboard() {
                   className="bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-500 hover:to-emerald-500 text-white px-5 py-2.5 rounded-2xl font-semibold shadow-lg hover:shadow-xl transition-all flex items-center gap-2 text-sm"
                 >
                   <Plus className="h-5 w-5" />
-                  Add New Crop
+                  {t('dashboard.addNewCrop')}
                 </button>
               </div>
             </div>

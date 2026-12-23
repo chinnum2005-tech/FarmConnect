@@ -20,11 +20,13 @@ const languages = [
 export default function LanguageSelector() {
   const { i18n } = useTranslation();
   const [open, setOpen] = useState(false);
-  const current = languages.find(l => l.code === i18n.language) || languages[0];
+  const activeCode = (i18n.resolvedLanguage || i18n.language || 'en').split('-')[0];
+  const current = languages.find(l => l.code === activeCode) || languages[0];
 
   const changeLanguage = (code: string) => {
     i18n.changeLanguage(code);
     localStorage.setItem('farmconnect-lang', code);
+    document.documentElement.lang = code;
     setOpen(false);
   };
 
@@ -57,7 +59,7 @@ export default function LanguageSelector() {
                   key={lang.code}
                   onClick={() => changeLanguage(lang.code)}
                   className={`w-full flex items-center justify-between px-4 py-3 text-sm transition-colors ${
-                    lang.code === i18n.language
+                    lang.code === activeCode
                       ? 'bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-400'
                       : 'text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800'
                   }`}
@@ -67,7 +69,7 @@ export default function LanguageSelector() {
                     <span>{lang.nativeName}</span>
                     <span className="text-gray-400 dark:text-gray-500 text-xs">({lang.label})</span>
                   </div>
-                  {lang.code === i18n.language && <Check className="h-4 w-4 text-green-600" />}
+                  {lang.code === activeCode && <Check className="h-4 w-4 text-green-600" />}
                 </button>
               ))}
             </motion.div>

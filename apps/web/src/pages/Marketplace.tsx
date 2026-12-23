@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ShoppingCart, Leaf, Star, Truck, CheckCircle, Search, Filter, IndianRupee, Eye, X, Store, MessageCircle, Shield, Camera, LogOut, Package, RefreshCw } from 'lucide-react';
 import MacDock, { DockItem } from '../components/ui/MacDock';
@@ -31,6 +32,7 @@ interface Product {
 
 export default function Marketplace() {
   const navigate = useNavigate();
+  const { t } = useTranslation();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -246,14 +248,14 @@ export default function Marketplace() {
   const isAuthenticated = !!(localStorage.getItem('token') && localStorage.getItem('user'));
 
   const dockItems: DockItem[] = [
-    { id: 'market',    icon: Store,         label: 'Marketplace',  active: true, gradient: 'linear-gradient(135deg,#06b6d4,#0e7490)',  onClick: () => window.location.href='/marketplace' },
+    { id: 'market',    icon: Store,         label: t('nav.marketplace'), active: true, gradient: 'linear-gradient(135deg,#06b6d4,#0e7490)',  onClick: () => window.location.href='/marketplace' },
     { id: 'orders',    icon: ShoppingCart,  label: 'My Orders',                  gradient: 'linear-gradient(135deg,#f59e0b,#d97706)',  onClick: handleTrackOrder },
     ...(currentUser?.role === 'ADMIN'
       ? [{ id: 'blockchain', icon: Shield, label: 'Blockchain', gradient: 'linear-gradient(135deg,#8b5cf6,#6d28d9)', onClick: () => window.location.href='/blockchain' }]
       : []),
     { id: 'chatbot',   icon: MessageCircle, label: 'AgroBot AI',                gradient: 'linear-gradient(135deg,#3b82f6,#1d4ed8)',  onClick: () => window.location.href='/chatbot' },
     { id: 'gallery',   icon: Camera,        label: 'Farm Gallery',              gradient: 'linear-gradient(135deg,#0ea5e9,#0369a1)',  onClick: () => window.location.href='/gallery' },
-    { id: 'logout',    icon: LogOut,        label: 'Logout',                    gradient: 'linear-gradient(135deg,#ef4444,#b91c1c)',  onClick: () => { localStorage.removeItem('token'); localStorage.removeItem('user'); sessionStorage.clear(); window.location.href='/login'; } },
+    { id: 'logout',    icon: LogOut,        label: t('nav.logout'),              gradient: 'linear-gradient(135deg,#ef4444,#b91c1c)',  onClick: () => { localStorage.removeItem('token'); localStorage.removeItem('user'); sessionStorage.clear(); window.location.href='/login'; } },
   ];
 
   const filteredProducts = products.filter(product => {
@@ -325,7 +327,7 @@ export default function Marketplace() {
             className="text-center"
           >
             <h1 className="text-5xl font-bold mb-4">
-              🌾 Direct from Farmers to You
+              🌾 {t('nav.marketplace')}
             </h1>
             <p className="text-xl mb-8">
               Fresh, organic, and blockchain-verified agricultural products
@@ -335,7 +337,7 @@ export default function Marketplace() {
             <div className="max-w-2xl mx-auto relative">
               <input
                 type="text"
-                placeholder="Search for products, farms, or categories..."
+                placeholder={t('common.search')}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full px-6 py-4 rounded-full text-gray-900 shadow-lg focus:outline-none focus:ring-2 focus:ring-accent"
@@ -407,7 +409,7 @@ export default function Marketplace() {
               </button>
               <button className="flex items-center space-x-2 bg-gray-100 px-4 py-2 rounded-lg hover:bg-gray-200">
                 <Filter className="h-5 w-5" />
-                <span>Filter</span>
+                <span>{t('common.filter')}</span>
               </button>
             </div>
           </div>
@@ -540,7 +542,7 @@ export default function Marketplace() {
                 onClick={() => { setSearchTerm(''); setSelectedCategory('ALL'); }}
                 className="mt-6 px-6 py-3 bg-green-600 text-white rounded-xl font-semibold hover:bg-green-700 transition-colors shadow-md"
               >
-                View All Products
+                {t('common.viewAll')}
               </button>
             </div>
           )}
