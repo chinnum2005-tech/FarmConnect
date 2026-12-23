@@ -10,6 +10,9 @@ export const orderService = {
    */
   createOrder: async (orderData: {
     shippingAddress: string;
+    productId?: string;
+    quantity?: number;
+    items?: { productId: string; quantity: number }[];
   }) => {
     const response = await api.post('/api/orders', orderData);
     return response.data;

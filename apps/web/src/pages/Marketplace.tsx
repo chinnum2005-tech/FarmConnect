@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { motion, AnimatePresence } from 'framer-motion';
-import { ShoppingCart, Leaf, Star, Truck, CheckCircle, Search, Filter, IndianRupee, Eye, X, Store, MessageCircle, Shield, Camera, LogOut, Package, RefreshCw } from 'lucide-react';
+import { ShoppingCart, Leaf, Star, Truck, CheckCircle, Search, Filter, IndianRupee, Eye, X, Store, MessageCircle, Shield, Camera, LogOut, Package, RefreshCw, MapPin, Phone, UserCheck, Clock } from 'lucide-react';
 import MacDock, { DockItem } from '../components/ui/MacDock';
 import Card from '../components/Card';
 import { productService, orderService } from '../services';
@@ -56,9 +56,30 @@ export default function Marketplace() {
 
   const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [ordersLoading, setOrdersLoading] = useState(false);
+
+  const loadMyOrders = async (silent = false) => {
+    if (!localStorage.getItem('token')) return;
+    try {
+      if (!silent) setOrdersLoading(true);
+      const response = await orderService.getMyOrders();
+      if (response.success && response.data) {
+        setMyOrders(response.data);
+      }
+    } catch (error) {
+      if (!silent) console.error('Failed to fetch orders:', error);
+    } finally {
+      if (!silent) setOrdersLoading(false);
+    }
+  };
 
   useEffect(() => {
     loadProducts();
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('orders') === 'open' || params.get('session_id')) {
+      setShowMyOrdersModal(true);
+      loadMyOrders();
+    }
     // Auto-sync marketplace every 10s so new farmer harvests & camera photos appear live
     const interval = setInterval(() => {
       loadProducts(true);
@@ -75,6 +96,14 @@ export default function Marketplace() {
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
+
+  // Auto-poll consumer orders & shipment tracking every 10s while My Orders modal is open
+  useEffect(() => {
+    if (!showMyOrdersModal) return;
+    loadMyOrders(true);
+    const interval = setInterval(() => loadMyOrders(true), 10000);
+    return () => clearInterval(interval);
+  }, [showMyOrdersModal]);
 
   const loadProducts = async (silent = false) => {
     try {
@@ -216,7 +245,11 @@ export default function Marketplace() {
       
       setShowCheckoutModal(false);
       setShowCart(false);
-      loadProducts();
+      setCheckoutForm({ cardName: '', cardNumber: '', expiry: '', cvc: '', address: '' });
+      await loadProducts(true);
+      await loadMyOrders();
+      setShowMyOrdersModal(true);
+      window.dispatchEvent(new Event('agrotrace-refresh'));
     } catch (error: any) {
       console.error('Checkout error:', error);
       showToast(error.response?.data?.message || error.message || 'Payment failed. Please try again.', 'error');
@@ -230,15 +263,41 @@ export default function Marketplace() {
   };
 
   const handleTrackOrder = async () => {
-    try {
-      const response = await orderService.getMyOrders();
-      if (response.success && response.data) {
-        setMyOrders(response.data);
-        setShowMyOrdersModal(true);
-      }
-    } catch (error) {
-      console.error('Failed to fetch orders:', error);
-      showToast('Failed to load orders', 'error');
+    if (!localStorage.getItem('token')) {
+      showToast('Please login to view your orders', 'error');
+      navigate('/login');
+      return;
+    }
+    setShowMyOrdersModal(true);
+    await loadMyOrders();
+  };
+
+  const getOrderStepIndex = (order: any): number => {
+    const shipStatus = order?.shipment?.status;
+    if (shipStatus === 'DELIVERED' || order?.status === 'DELIVERED') return 4;
+    if (shipStatus === 'IN_TRANSIT') return 3;
+    if (shipStatus === 'PICKED_UP') return 2;
+    if (shipStatus === 'ASSIGNED' || order?.status === 'PROCESSING') return 1;
+    return 0;
+  };
+
+  const getOrderBadgeClasses = (status: string): string => {
+    switch (status) {
+      case 'DELIVERED':
+        return 'bg-green-100 text-green-700';
+      case 'IN_TRANSIT':
+      case 'PICKED_UP':
+        return 'bg-blue-100 text-blue-700';
+      case 'PROCESSING':
+      case 'ASSIGNED':
+        return 'bg-purple-100 text-purple-700';
+      case 'PAID':
+        return 'bg-emerald-100 text-emerald-700';
+      case 'CANCELLED':
+      case 'FAILED':
+        return 'bg-red-100 text-red-700';
+      default:
+        return 'bg-yellow-100 text-yellow-700';
     }
   };
 
@@ -649,91 +708,228 @@ export default function Marketplace() {
         </div>
       )}
 
-      {/* My Orders Modal */}
+      {/* My Orders & Live Shipment Tracking Modal */}
       {showMyOrdersModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[100] p-4">
           <motion.div
             initial={{ scale: 0.9, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
-            className="bg-white rounded-2xl p-6 md:p-8 max-w-4xl w-full shadow-2xl max-h-[85vh] overflow-y-auto"
+            className="bg-white rounded-2xl p-6 md:p-8 max-w-4xl w-full shadow-2xl max-h-[88vh] overflow-y-auto"
           >
             <div className="flex justify-between items-center mb-6">
-              <h3 className="text-2xl font-bold text-accent flex items-center gap-2">
-                <Package className="h-6 w-6" /> My Orders
-              </h3>
-              <button
-                onClick={() => setShowMyOrdersModal(false)}
-                className="text-gray-400 hover:text-gray-600 font-bold text-xl"
-              >
-                ✕
-              </button>
+              <div>
+                <h3 className="text-2xl font-bold text-accent flex items-center gap-2">
+                  <Package className="h-6 w-6" /> My Orders & Live Tracking
+                </h3>
+                <p className="text-xs text-emerald-700 flex items-center gap-1.5 mt-1 font-medium">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  Auto-syncing every 10s with Farmer & Distributor updates
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => loadMyOrders(false)}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-semibold flex items-center gap-1.5 transition"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${ordersLoading ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+                <button
+                  onClick={() => setShowMyOrdersModal(false)}
+                  className="text-gray-400 hover:text-gray-600 font-bold text-xl px-2"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
 
-            {myOrders.length === 0 ? (
+            {ordersLoading && myOrders.length === 0 ? (
+              <div className="text-center py-12 text-gray-500">
+                <RefreshCw className="w-8 h-8 animate-spin mx-auto mb-3 text-emerald-600" />
+                <p className="font-semibold">Loading your orders and tracking status...</p>
+              </div>
+            ) : myOrders.length === 0 ? (
               <div className="text-center py-12 text-gray-500">
                 <div className="text-5xl mb-4">📦</div>
                 <p className="text-xl font-semibold">No orders yet</p>
-                <p>Start shopping to see your orders here!</p>
+                <p>Start shopping to see your orders and live delivery tracking here!</p>
               </div>
             ) : (
               <div className="space-y-6">
-                {myOrders.map((order) => (
-                  <div key={order.id} className="border border-gray-200 rounded-xl p-4 md:p-6 hover:border-primary/30 transition-colors bg-gray-50/50">
-                    <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 pb-4 border-b border-gray-100">
-                      <div>
-                        <p className="font-bold text-gray-900 text-lg">Order #{order.id.slice(-6).toUpperCase()}</p>
-                        <p className="text-sm text-gray-500">{new Date(order.createdAt).toLocaleDateString()} • ₹{order.totalPrice}</p>
-                      </div>
-                      <div className="mt-2 md:mt-0">
-                        <span className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                          order.status === 'COMPLETED' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'
-                        }`}>
-                          {order.status.replace('_', ' ')}
-                        </span>
-                      </div>
-                    </div>
-                    
-                    <div className="space-y-4">
-                      {order.items.map((item: any, i: number) => (
-                        <div key={i} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-white rounded-lg border border-gray-100">
-                          <div className="flex items-center gap-4">
-                            <img
-                              src={getProductImageUrl({ name: item.name, cropType: item.cropType, image: item.image, imageUrl: item.imageUrl })}
-                              alt={item.name}
-                              className="w-16 h-16 rounded-lg object-cover bg-gray-100 flex-shrink-0"
-                            />
-                            <div>
-                              <p className="font-bold text-gray-900">{item.name}</p>
-                              <p className="text-sm text-gray-600">{item.farmName} • {item.quantity} kg</p>
-                            </div>
-                          </div>
-                          <button
-                            onClick={() => {
-                              setShowMyOrdersModal(false);
-                              handleViewTraceability(item.productId);
-                            }}
-                            className="bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 px-4 py-2 rounded-lg font-medium transition-colors flex items-center justify-center gap-2 text-sm whitespace-nowrap"
-                          >
-                            <Eye className="w-4 h-4" />
-                            View Traceability & Crop Status
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                    
-                    {order.shipment && (
-                      <div className="mt-4 pt-4 border-t border-gray-100 flex items-start gap-3 bg-white p-4 rounded-lg">
-                        <Truck className="w-5 h-5 text-gray-500 mt-0.5" />
+                {myOrders.map((order) => {
+                  const stepIdx = getOrderStepIndex(order);
+                  const steps = [
+                    { label: 'Ordered', desc: 'Farmer notified' },
+                    { label: 'Packed', desc: 'Ready for pickup' },
+                    { label: 'Picked Up', desc: 'From origin farm' },
+                    { label: 'In Transit', desc: 'On the way' },
+                    { label: 'Delivered', desc: 'Received' },
+                  ];
+                  const isCancelled = order.status === 'CANCELLED' || order.status === 'FAILED';
+                  const origin = order.origin || (order.items[0] ? {
+                    farmName: order.items[0].farmName,
+                    address: order.items[0].farmAddress,
+                    farmerName: order.items[0].farmerName,
+                    farmerPhone: order.items[0].farmerPhone,
+                  } : null);
+
+                  return (
+                    <div key={order.id} className="border border-gray-200 rounded-2xl p-4 md:p-6 hover:border-primary/30 transition-colors bg-gray-50/60">
+                      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 pb-4 border-b border-gray-200/80">
                         <div>
-                          <p className="text-sm font-semibold text-gray-800">Shipment Status: <span className="text-primary">{order.shipment.status.replace('_', ' ')}</span></p>
-                          {order.shipment.estimatedDelivery && (
-                            <p className="text-xs text-gray-500 mt-1">ETA: {new Date(order.shipment.estimatedDelivery).toLocaleDateString()}</p>
+                          <p className="font-bold text-gray-900 text-lg">Order #{order.id.slice(-6).toUpperCase()}</p>
+                          <p className="text-sm text-gray-500">
+                            {new Date(order.createdAt).toLocaleString()} • ₹{Number(order.totalPrice || 0).toFixed(2)}
+                            {order.paymentStatus && (
+                              <span className="ml-2 text-xs font-semibold text-emerald-700">({order.paymentStatus})</span>
+                            )}
+                          </p>
+                        </div>
+                        <div className="mt-2 md:mt-0 flex items-center gap-2">
+                          <span className={`px-3 py-1 rounded-full text-xs font-bold ${getOrderBadgeClasses(order.shipment?.status || order.status)}`}>
+                            {(order.shipment?.status || order.status).replace('_', ' ')}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* 5-step visual Shipment Tracking Bar */}
+                      {!isCancelled && (
+                        <div className="mb-5 bg-white rounded-xl p-4 border border-gray-100">
+                          <p className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-3 flex items-center gap-1.5">
+                            <Truck className="w-3.5 h-3.5 text-emerald-600" /> Live Delivery Journey
+                          </p>
+                          <div className="grid grid-cols-5 gap-1 md:gap-2">
+                            {steps.map((st, idx) => {
+                              const done = idx <= stepIdx;
+                              const active = idx === stepIdx;
+                              return (
+                                <div key={st.label} className="flex flex-col items-center text-center relative">
+                                  {idx > 0 && (
+                                    <div
+                                      className={`absolute top-3.5 -left-1/2 w-full h-1 -z-0 ${
+                                        idx <= stepIdx ? 'bg-emerald-500' : 'bg-gray-200'
+                                      }`}
+                                    />
+                                  )}
+                                  <div
+                                    className={`relative z-10 w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold border-2 transition ${
+                                      done
+                                        ? active
+                                          ? 'bg-emerald-600 border-emerald-600 text-white ring-4 ring-emerald-100'
+                                          : 'bg-emerald-500 border-emerald-500 text-white'
+                                        : 'bg-white border-gray-300 text-gray-400'
+                                    }`}
+                                  >
+                                    {done ? <CheckCircle className="w-3.5 h-3.5" /> : idx + 1}
+                                  </div>
+                                  <span className={`mt-1.5 text-[11px] font-bold ${done ? 'text-emerald-800' : 'text-gray-400'}`}>
+                                    {st.label}
+                                  </span>
+                                  <span className="hidden sm:block text-[10px] text-gray-400">{st.desc}</span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Origin / Delivery / Distributor Details */}
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+                        <div className="bg-white p-3.5 rounded-xl border border-gray-100">
+                          <p className="text-[11px] font-bold uppercase text-amber-700 flex items-center gap-1 mb-1">
+                            <MapPin className="w-3.5 h-3.5" /> Picked From (Farm)
+                          </p>
+                          <p className="text-sm font-bold text-gray-900">{origin?.farmName || 'Origin Farm'}</p>
+                          <p className="text-xs text-gray-600">{origin?.address || 'Farm address'}</p>
+                          {origin?.farmerName && (
+                            <p className="text-xs text-gray-500 mt-1">Farmer: {origin.farmerName}</p>
+                          )}
+                          {origin?.farmerPhone && (
+                            <p className="text-xs text-emerald-700 flex items-center gap-1 mt-0.5">
+                              <Phone className="w-3 h-3" /> {origin.farmerPhone}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="bg-white p-3.5 rounded-xl border border-gray-100">
+                          <p className="text-[11px] font-bold uppercase text-blue-700 flex items-center gap-1 mb-1">
+                            <UserCheck className="w-3.5 h-3.5" /> Distributor / Carrier
+                          </p>
+                          {order.shipment?.distributor ? (
+                            <>
+                              <p className="text-sm font-bold text-gray-900">{order.shipment.distributor.name}</p>
+                              {order.shipment.distributor.phone && (
+                                <p className="text-xs text-blue-700 flex items-center gap-1 mt-0.5">
+                                  <Phone className="w-3 h-3" /> {order.shipment.distributor.phone}
+                                </p>
+                              )}
+                              <p className="text-xs text-gray-500 mt-1">
+                                Current Location: <span className="font-semibold text-gray-800">{order.shipment.currentLocation || 'Origin Farm'}</span>
+                              </p>
+                            </>
+                          ) : order.shipment?.status === 'ASSIGNED' ? (
+                            <>
+                              <p className="text-sm font-semibold text-amber-700">Awaiting distributor pickup</p>
+                              <p className="text-xs text-gray-500 mt-1">Farmer packed your order and notified nearby distributors.</p>
+                            </>
+                          ) : (
+                            <>
+                              <p className="text-sm font-semibold text-gray-700">Being prepared by farmer</p>
+                              <p className="text-xs text-gray-500 mt-1">Once packed, a distributor will claim & pick it up.</p>
+                            </>
+                          )}
+                        </div>
+
+                        <div className="bg-white p-3.5 rounded-xl border border-gray-100">
+                          <p className="text-[11px] font-bold uppercase text-emerald-700 flex items-center gap-1 mb-1">
+                            <Clock className="w-3.5 h-3.5" /> Delivery Destination
+                          </p>
+                          <p className="text-sm font-semibold text-gray-900">{order.shippingAddress}</p>
+                          {order.shipment?.actualDelivery ? (
+                            <p className="text-xs text-green-700 font-semibold mt-1">
+                              Delivered on {new Date(order.shipment.actualDelivery).toLocaleString()}
+                            </p>
+                          ) : order.shipment?.estimatedDelivery ? (
+                            <p className="text-xs text-gray-500 mt-1">
+                              Estimated Arrival: {new Date(order.shipment.estimatedDelivery).toLocaleDateString()}
+                            </p>
+                          ) : (
+                            <p className="text-xs text-gray-500 mt-1">ETA: 3–5 business days</p>
                           )}
                         </div>
                       </div>
-                    )}
-                  </div>
-                ))}
+
+                      {/* Ordered items with real / live camera photos */}
+                      <div className="space-y-3">
+                        {order.items.map((item: any, i: number) => (
+                          <div key={i} className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-3.5 bg-white rounded-xl border border-gray-100">
+                            <div className="flex items-center gap-3.5">
+                              <img
+                                src={getProductImageUrl({ name: item.name, cropType: item.cropType, image: item.image, imageUrl: item.imageUrl })}
+                                alt={item.name}
+                                className="w-16 h-16 rounded-lg object-cover bg-gray-100 flex-shrink-0"
+                              />
+                              <div>
+                                <p className="font-bold text-gray-900">{item.name}</p>
+                                <p className="text-sm text-gray-600">{item.farmName} • {item.quantity} kg • ₹{Number(item.price || 0).toFixed(2)}/kg</p>
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => {
+                                setShowMyOrdersModal(false);
+                                handleViewTraceability(item.productId);
+                              }}
+                              className="bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 px-4 py-2 rounded-lg font-medium transition-colors flex items-center justify-center gap-2 text-sm whitespace-nowrap"
+                            >
+                              <Eye className="w-4 h-4" />
+                              View Traceability & Certificate
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </motion.div>

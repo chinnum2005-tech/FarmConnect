@@ -119,7 +119,24 @@ export default function FarmerDashboard() {
   const userName = currentUser?.name || currentUser?.firstName || 'Farmer';
 
   useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get('tab');
+    if (tabParam && ['overview', 'crops', 'ndvi', 'recommendations', 'orders'].includes(tabParam)) {
+      setActiveTab(tabParam as any);
+    }
     loadDashboardData();
+    const interval = setInterval(() => loadDashboardData(true), 12000);
+    const onFocus = () => loadDashboardData(true);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') loadDashboardData(true);
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, []);
 
   const fetchLiveWeather = async (lat: number, lng: number) => {
@@ -151,9 +168,9 @@ export default function FarmerDashboard() {
     }
   };
 
-  const loadDashboardData = async () => {
+  const loadDashboardData = async (silent = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
 
       // 1. Load real farm
       let currentFarm: any = null;
@@ -213,7 +230,7 @@ export default function FarmerDashboard() {
     } catch (error) {
       console.error('Failed to load dashboard data:', error);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
@@ -318,12 +335,13 @@ export default function FarmerDashboard() {
 
   const handleDispatchOrder = async (orderId: string) => {
     try {
-      await orderService.updateOrderStatus(orderId, 'ASSIGNED');
-      toast.success('Order successfully dispatched to Distributor!');
-      loadDashboardData();
-    } catch (error) {
+      await orderService.updateOrderStatus(orderId, 'PROCESSING');
+      toast.success('Order packed & listed for distributor pickup! Distributors have been notified.');
+      window.dispatchEvent(new Event('agrotrace-refresh'));
+      loadDashboardData(true);
+    } catch (error: any) {
       console.error('Failed to dispatch order:', error);
-      toast.error('Failed to dispatch order. Please try again.');
+      toast.error(error?.response?.data?.message || 'Failed to dispatch order. Please try again.');
     }
   };
 
@@ -1048,65 +1066,148 @@ export default function FarmerDashboard() {
             animate={{ opacity: 1, y: 0 }}
             className="mt-12"
           >
-            <div className="flex justify-between items-center mb-6">
-              <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
-                <ShoppingCart className="h-6 w-6 text-blue-600" />
-                Incoming Marketplace Orders
-              </h2>
+            <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2 mb-6">
+              <div>
+                <h2 className="text-2xl font-bold text-gray-800 flex items-center gap-2">
+                  <ShoppingCart className="h-6 w-6 text-blue-600" />
+                  Incoming Marketplace Orders
+                  {orders.filter(o => o.status === 'PAID').length > 0 && (
+                    <span className="ml-1 px-2.5 py-0.5 text-xs font-bold bg-amber-100 text-amber-800 rounded-full">
+                      {orders.filter(o => o.status === 'PAID').length} to pack
+                    </span>
+                  )}
+                </h2>
+                <p className="text-xs text-emerald-700 flex items-center gap-1.5 mt-1 font-medium">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  Live synced every 12s — pack paid orders to notify distributors for pickup
+                </p>
+              </div>
+              <button
+                onClick={() => loadDashboardData(true)}
+                className="self-start sm:self-auto px-3 py-1.5 rounded-xl bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs font-semibold flex items-center gap-1.5 shadow-sm"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Refresh Orders
+              </button>
             </div>
 
-            <div className="bg-white rounded-3xl shadow-lg border border-gray-100 overflow-hidden">
+            <div className="bg-white rounded-3xl shadow-lg border border-gray-100 overflow-hidden p-4 sm:p-6">
               {orders.length === 0 ? (
                 <div className="p-10 text-center text-gray-500">
                   <ShoppingCart className="w-8 h-8 mx-auto text-gray-300 mb-2" />
                   <p className="font-semibold text-sm">No incoming orders at the moment.</p>
-                  <p className="text-xs text-gray-400 mt-1">Orders placed by consumers will appear here ready for dispatch.</p>
+                  <p className="text-xs text-gray-400 mt-1">Orders placed by consumers will appear here live ready for packing & dispatch.</p>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="bg-gray-50 text-gray-700 text-xs uppercase tracking-wider">
-                        <th className="p-4 font-semibold border-b">Order ID</th>
-                        <th className="p-4 font-semibold border-b">Date</th>
-                        <th className="p-4 font-semibold border-b">Status</th>
-                        <th className="p-4 font-semibold border-b">Amount</th>
-                        <th className="p-4 font-semibold border-b text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {orders.map((order) => (
-                        <tr key={order.id} className="border-b hover:bg-gray-50/80 transition-colors text-sm">
-                          <td className="p-4 font-mono text-xs text-gray-700">{order.id.slice(0, 8)}...</td>
-                          <td className="p-4 text-xs text-gray-600">{new Date(order.createdAt).toLocaleDateString()}</td>
-                          <td className="p-4">
-                            <span className={`px-3 py-1 rounded-full text-xs font-bold ${
-                              order.status === 'PENDING' ? 'bg-yellow-100 text-yellow-800' :
-                              order.status === 'ASSIGNED' ? 'bg-blue-100 text-blue-800' :
-                              'bg-green-100 text-green-800'
-                            }`}>
-                              {order.status}
-                            </span>
-                          </td>
-                          <td className="p-4 font-bold text-gray-900">₹{(order.totalPrice / 100).toFixed(2)}</td>
-                          <td className="p-4 text-right">
-                            {order.status === 'PENDING' && (
+                <div className="space-y-4">
+                  {orders.map((order) => {
+                    const shipStatus = order.shipment?.status;
+                    const needsPacking = order.status === 'PAID' || (order.status === 'PENDING' && order.paymentStatus === 'PAID');
+                    const dist = order.shipment?.distributor;
+                    const badgeClass =
+                      shipStatus === 'DELIVERED' || order.status === 'DELIVERED' ? 'bg-green-100 text-green-800' :
+                      shipStatus === 'IN_TRANSIT' || shipStatus === 'PICKED_UP' ? 'bg-blue-100 text-blue-800' :
+                      shipStatus === 'ASSIGNED' || order.status === 'PROCESSING' ? 'bg-purple-100 text-purple-800' :
+                      order.status === 'PAID' ? 'bg-amber-100 text-amber-800' :
+                      order.status === 'CANCELLED' ? 'bg-red-100 text-red-800' :
+                      'bg-yellow-100 text-yellow-800';
+
+                    return (
+                      <div key={order.id} className="border border-gray-200 rounded-2xl p-4 sm:p-5 hover:border-blue-300 transition-colors bg-gray-50/40">
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                          <div className="flex-1 space-y-3">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <span className="font-bold text-gray-900 text-base">Order #{order.id.slice(-6).toUpperCase()}</span>
+                              <span className={`px-3 py-0.5 rounded-full text-xs font-bold ${badgeClass}`}>
+                                {(shipStatus || order.status).replace('_', ' ')}
+                              </span>
+                              <span className="text-xs font-semibold text-gray-500">
+                                {new Date(order.createdAt).toLocaleString()}
+                              </span>
+                              <span className="text-sm font-black text-emerald-700 ml-auto lg:ml-0">
+                                ₹{Number(order.totalPrice || 0).toFixed(2)}
+                              </span>
+                            </div>
+
+                            {/* Items ordered */}
+                            <div className="flex flex-wrap gap-2">
+                              {(order.items || []).map((item: any, idx: number) => (
+                                <div key={idx} className="flex items-center gap-2 bg-white border border-gray-200 rounded-xl px-2.5 py-1.5">
+                                  <img
+                                    src={getProductImageUrl({ name: item.name, cropType: item.cropType, imageUrl: item.imageUrl })}
+                                    alt={item.name}
+                                    className="w-8 h-8 rounded-lg object-cover bg-gray-100"
+                                  />
+                                  <div className="text-xs">
+                                    <p className="font-bold text-gray-800">{item.name}</p>
+                                    <p className="text-gray-500">{item.quantity} kg • ₹{Number(item.price || 0).toFixed(2)}/kg</p>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+
+                            {/* Customer & Distributor details */}
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                              <div className="bg-white rounded-xl p-3 border border-gray-100">
+                                <p className="font-bold text-gray-500 uppercase text-[10px] mb-1">Deliver To (Consumer)</p>
+                                <p className="font-bold text-gray-900">{order.consumerName || 'Consumer'}</p>
+                                <p className="text-gray-600 flex items-start gap-1 mt-0.5">
+                                  <MapPin className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0 mt-0.5" />
+                                  <span>{order.shippingAddress || 'Address on order'}</span>
+                                </p>
+                                {order.consumerPhone && (
+                                  <p className="text-emerald-700 font-medium mt-0.5">Phone: {order.consumerPhone}</p>
+                                )}
+                              </div>
+
+                              <div className="bg-white rounded-xl p-3 border border-gray-100">
+                                <p className="font-bold text-gray-500 uppercase text-[10px] mb-1">Distributor Pickup Status</p>
+                                {dist ? (
+                                  <>
+                                    <p className="font-bold text-blue-900">{dist.name}</p>
+                                    {dist.phone && <p className="text-blue-700 font-medium mt-0.5">Phone: {dist.phone}</p>}
+                                    <p className="text-gray-600 mt-0.5">
+                                      Status: <span className="font-semibold">{(shipStatus || '').replace('_', ' ')}</span>
+                                      {order.shipment?.currentLocation ? ` • ${order.shipment.currentLocation}` : ''}
+                                    </p>
+                                  </>
+                                ) : shipStatus === 'ASSIGNED' || order.status === 'PROCESSING' ? (
+                                  <p className="text-purple-700 font-semibold">
+                                    Packed & live in Distributor Pool — waiting for a carrier to claim pickup.
+                                  </p>
+                                ) : needsPacking ? (
+                                  <p className="text-amber-700 font-semibold">
+                                    Action needed: Pack this order to notify distributors for farm pickup.
+                                  </p>
+                                ) : (
+                                  <p className="text-gray-500">Awaiting payment confirmation.</p>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col gap-2 min-w-[190px]">
+                            {needsPacking ? (
                               <button
                                 onClick={() => handleDispatchOrder(order.id)}
-                                className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-xl text-xs font-bold transition-colors inline-flex items-center gap-1.5 shadow"
+                                className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2.5 rounded-xl text-xs font-bold transition-colors flex items-center justify-center gap-1.5 shadow"
                               >
-                                <Package className="w-3.5 h-3.5" />
-                                Dispatch to Distributor
+                                <Package className="w-4 h-4" />
+                                Pack & Notify Distributor
                               </button>
+                            ) : shipStatus === 'DELIVERED' || order.status === 'DELIVERED' ? (
+                              <div className="bg-green-50 border border-green-200 text-green-800 px-3 py-2 rounded-xl text-xs font-bold text-center">
+                                ✓ Completed & Delivered
+                              </div>
+                            ) : (
+                              <div className="bg-purple-50 border border-purple-200 text-purple-800 px-3 py-2 rounded-xl text-xs font-semibold text-center">
+                                {(shipStatus || order.status).replace('_', ' ')}
+                              </div>
                             )}
-                            {order.status !== 'PENDING' && (
-                              <span className="text-gray-500 text-xs italic">Dispatched</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

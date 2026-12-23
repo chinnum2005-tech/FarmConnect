@@ -4,6 +4,15 @@ import { AppError } from '../middleware/errorHandler';
 import { AuthRequest } from '../middleware/auth';
 import { blockchainService } from '../services/blockchain.service';
 import { eventLifecycleService } from '../services/eventLifecycle.service';
+import { appendImmutableLedgerEntry } from './supplyChain.controller';
+
+function getFarmAddress(farm: any): string {
+  if (!farm) return 'Origin Farm';
+  const loc = farm.location;
+  if (loc && typeof loc === 'object' && loc.address) return String(loc.address);
+  if (typeof loc === 'string' && loc.trim()) return loc.trim();
+  return farm.name || 'Origin Farm';
+}
 
 /**
  * Get all shipments assigned to distributor
@@ -17,8 +26,11 @@ export const getMyShipments = async (req: AuthRequest, res: Response) => {
     }
 
     const shipments = await prisma.shipment.findMany({
-      where: { distributorId: userId },
+      where: req.user!.role === 'ADMIN' ? {} : { distributorId: userId },
       include: {
+        distributor: {
+          select: { id: true, firstName: true, lastName: true, phone: true, email: true },
+        },
         order: {
           include: {
             items: {
@@ -27,7 +39,13 @@ export const getMyShipments = async (req: AuthRequest, res: Response) => {
                   include: {
                     crop: {
                       include: {
-                        farm: true,
+                        farm: {
+                          include: {
+                            user: {
+                              select: { firstName: true, lastName: true, phone: true, email: true },
+                            },
+                          },
+                        },
                       },
                     },
                   },
@@ -39,32 +57,65 @@ export const getMyShipments = async (req: AuthRequest, res: Response) => {
                 firstName: true,
                 lastName: true,
                 email: true,
+                phone: true,
               },
             },
           },
         },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { updatedAt: 'desc' },
     });
 
-    const formattedShipments = shipments.map(shipment => ({
-      id: shipment.id,
-      status: shipment.status,
-      currentLocation: shipment.currentLocation,
-      estimatedDelivery: shipment.estimatedDelivery,
-      actualDelivery: shipment.actualDelivery,
-      order: {
-        id: shipment.order.id,
-        totalPrice: shipment.order.totalPrice,
-        shippingAddress: shipment.order.shippingAddress,
-        consumerName: `${shipment.order.consumer.firstName} ${shipment.order.consumer.lastName}`,
-        items: shipment.order.items.map(item => ({
-          name: item.product?.name || 'Unknown Product',
-          quantity: item.quantity,
-          farmName: item.product?.crop?.farm?.name || 'Unknown Farm',
-        })),
-      },
-    }));
+    const formattedShipments = shipments.map(shipment => {
+      const originFarm = shipment.order.items[0]?.product?.crop?.farm;
+      const originFarmer = originFarm?.user;
+      return {
+        id: shipment.id,
+        status: shipment.status,
+        currentLocation: shipment.currentLocation,
+        estimatedDelivery: shipment.estimatedDelivery,
+        actualDelivery: shipment.actualDelivery,
+        createdAt: shipment.createdAt,
+        updatedAt: shipment.updatedAt,
+        pickup: {
+          farmName: originFarm?.name || 'Origin Farm',
+          address: getFarmAddress(originFarm),
+          farmerName: originFarmer ? `${originFarmer.firstName} ${originFarmer.lastName}` : 'Farmer',
+          farmerPhone: originFarmer?.phone || null,
+          farmerEmail: originFarmer?.email || null,
+        },
+        dropoff: {
+          consumerName: `${shipment.order.consumer.firstName} ${shipment.order.consumer.lastName}`,
+          address: shipment.order.shippingAddress,
+          consumerPhone: shipment.order.consumer.phone || null,
+          consumerEmail: shipment.order.consumer.email || null,
+        },
+        distributor: shipment.distributor ? {
+          id: shipment.distributor.id,
+          name: `${shipment.distributor.firstName} ${shipment.distributor.lastName}`,
+          phone: shipment.distributor.phone || null,
+          email: shipment.distributor.email || null,
+        } : null,
+        order: {
+          id: shipment.order.id,
+          status: shipment.order.status,
+          paymentStatus: shipment.order.paymentStatus,
+          totalPrice: shipment.order.totalPrice,
+          shippingAddress: shipment.order.shippingAddress,
+          consumerName: `${shipment.order.consumer.firstName} ${shipment.order.consumer.lastName}`,
+          consumerPhone: shipment.order.consumer.phone || null,
+          items: shipment.order.items.map(item => ({
+            productId: item.productId,
+            name: item.product?.name || 'Unknown Product',
+            quantity: item.quantity,
+            imageUrl: item.product?.imageUrl || item.product?.crop?.imageUrl || null,
+            cropType: item.product?.crop?.type || 'OTHER',
+            farmName: item.product?.crop?.farm?.name || 'Unknown Farm',
+            farmAddress: getFarmAddress(item.product?.crop?.farm),
+          })),
+        },
+      };
+    });
 
     res.json({
       success: true,
@@ -178,7 +229,7 @@ export const updateShipmentStatus = async (req: AuthRequest, res: Response) => {
         where: wherePredicate,
         data: {
           status,
-          currentLocation: currentLocation || null,
+          currentLocation: currentLocation || existingShipment.currentLocation || null,
           actualDelivery: status === 'DELIVERED' ? new Date() : null,
           version: { increment: 1 }
         },
@@ -202,7 +253,12 @@ export const updateShipmentStatus = async (req: AuthRequest, res: Response) => {
       }
 
       return tx.shipment.findUnique({
-        where: { id: shipmentId }
+        where: { id: shipmentId },
+        include: {
+          distributor: {
+            select: { id: true, firstName: true, lastName: true, phone: true, email: true },
+          },
+        },
       });
     });
 
@@ -210,32 +266,75 @@ export const updateShipmentStatus = async (req: AuthRequest, res: Response) => {
       throw new AppError('Shipment not found after update', 404);
     }
 
-    if (status === 'DELIVERED') {
-      // Record supply chain event via eventLifecycleService
-      const order = await prisma.order.findUnique({
-        where: { id: shipment.orderId },
-        include: { items: true },
-      });
+    // Record immutable hash-chained ledger entries for every real logistics milestone
+    const order = await prisma.order.findUnique({
+      where: { id: shipment.orderId },
+      include: {
+        items: {
+          include: {
+            product: { include: { crop: { include: { farm: true } } } },
+          },
+        },
+      },
+    });
 
-      if (order) {
+    if (order) {
+      const originFarm = order.items[0]?.product?.crop?.farm;
+      const effectiveLoc = currentLocation || existingShipment.currentLocation || (status === 'DELIVERED' ? order.shippingAddress : getFarmAddress(originFarm));
+
+      if (status === 'PICKED_UP' || status === 'IN_TRANSIT') {
+        for (const item of order.items) {
+          appendImmutableLedgerEntry({
+            cropId: item.product?.cropId || null,
+            productId: item.productId,
+            farmerId: originFarm?.userId || null,
+            actorId: req.user!.id,
+            eventType: 'SHIPPED',
+            location: effectiveLoc,
+            description: status === 'PICKED_UP'
+              ? `Picked up ${item.quantity}kg ${item.product?.name || 'produce'} from ${originFarm?.name || 'origin farm'} for Order #${order.id.slice(-6).toUpperCase()}.`
+              : `Order #${order.id.slice(-6).toUpperCase()} (${item.product?.name || 'produce'}) in transit at ${effectiveLoc}.`,
+            snapshot: {
+              orderId: order.id,
+              shipmentId: shipment.id,
+              shipmentStatus: status,
+              location: effectiveLoc,
+            },
+          }).catch((err) => {
+            console.warn('[Shipment] Immutable SHIPPED ledger note:', err?.message || err);
+          });
+        }
+      } else if (status === 'DELIVERED') {
         for (const item of order.items) {
           const metadata = {
             orderId: order.id,
+            shipmentId: shipment.id,
             deliveredAt: new Date().toISOString(),
           };
 
-          // Route delivery event through eventLifecycleService asynchronously
+          appendImmutableLedgerEntry({
+            cropId: item.product?.cropId || null,
+            productId: item.productId,
+            farmerId: originFarm?.userId || null,
+            actorId: req.user!.id,
+            eventType: 'RECEIVED',
+            location: effectiveLoc,
+            description: `Delivered ${item.quantity}kg ${item.product?.name || 'produce'} for Order #${order.id.slice(-6).toUpperCase()} to ${order.shippingAddress}.`,
+            snapshot: metadata,
+          }).catch((err) => {
+            console.warn('[Shipment] Immutable RECEIVED ledger note:', err?.message || err);
+          });
+
+          // Route delivery event through eventLifecycleService asynchronously for optional on-chain anchor
           eventLifecycleService.recordAndPersistEvent({
             batchId: item.productId,
             productId: item.productId,
             eventType: 'RECEIVED',
             evidence: metadata,
             actorId: req.user!.id,
-            location: currentLocation || order.shippingAddress,
+            location: effectiveLoc,
             idempotencyKey: `idem-shipment-${shipment.id}-${item.productId}-DELIVERED`,
           }).catch((err) => {
-            // If blockchain submission is unavailable, eventLifecycleService preserves
-            // the database event record without inventing a transaction hash or confirmation.
             console.warn(`[Shipment] Blockchain anchoring unavailable for delivered product ${item.productId}:`, err);
           });
         }
@@ -272,13 +371,22 @@ export const getAvailableShipments = async (req: AuthRequest, res: Response) => 
       include: {
         order: {
           include: {
+            consumer: {
+              select: { firstName: true, lastName: true, phone: true, email: true },
+            },
             items: {
               include: {
                 product: {
                   include: {
                     crop: {
                       include: {
-                        farm: true,
+                        farm: {
+                          include: {
+                            user: {
+                              select: { firstName: true, lastName: true, phone: true, email: true },
+                            },
+                          },
+                        },
                       },
                     },
                   },
@@ -288,24 +396,51 @@ export const getAvailableShipments = async (req: AuthRequest, res: Response) => 
           },
         },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { updatedAt: 'desc' },
     });
 
-    const formattedShipments = shipments.map(shipment => ({
-      id: shipment.id,
-      pickupLocation: shipment.order.shippingAddress.split('to')[0]?.trim() || 'Unknown',
-      deliveryLocation: shipment.order.shippingAddress,
-      estimatedDelivery: shipment.estimatedDelivery,
-      order: {
-        id: shipment.order.id,
-        totalPrice: shipment.order.totalPrice,
-        items: shipment.order.items.map(item => ({
-          name: item.product.name,
-          quantity: item.quantity,
-          farmName: item.product.crop.farm.name,
-        })),
-      },
-    }));
+    const formattedShipments = shipments.map(shipment => {
+      const originFarm = shipment.order.items[0]?.product?.crop?.farm;
+      const originFarmer = originFarm?.user;
+      const farmAddress = getFarmAddress(originFarm);
+      return {
+        id: shipment.id,
+        status: shipment.status,
+        currentLocation: shipment.currentLocation || farmAddress,
+        pickupLocation: `${originFarm?.name || 'Origin Farm'} — ${farmAddress}`,
+        deliveryLocation: shipment.order.shippingAddress,
+        estimatedDelivery: shipment.estimatedDelivery,
+        createdAt: shipment.createdAt,
+        pickup: {
+          farmName: originFarm?.name || 'Origin Farm',
+          address: farmAddress,
+          farmerName: originFarmer ? `${originFarmer.firstName} ${originFarmer.lastName}` : 'Farmer',
+          farmerPhone: originFarmer?.phone || null,
+          farmerEmail: originFarmer?.email || null,
+        },
+        dropoff: {
+          consumerName: `${shipment.order.consumer.firstName} ${shipment.order.consumer.lastName}`,
+          address: shipment.order.shippingAddress,
+          consumerPhone: shipment.order.consumer.phone || null,
+          consumerEmail: shipment.order.consumer.email || null,
+        },
+        order: {
+          id: shipment.order.id,
+          status: shipment.order.status,
+          totalPrice: shipment.order.totalPrice,
+          consumerName: `${shipment.order.consumer.firstName} ${shipment.order.consumer.lastName}`,
+          items: shipment.order.items.map(item => ({
+            productId: item.productId,
+            name: item.product.name,
+            quantity: item.quantity,
+            imageUrl: item.product.imageUrl || item.product.crop?.imageUrl || null,
+            cropType: item.product.crop?.type || 'OTHER',
+            farmName: item.product.crop.farm.name,
+            farmAddress: getFarmAddress(item.product.crop.farm),
+          })),
+        },
+      };
+    });
 
     res.json({
       success: true,

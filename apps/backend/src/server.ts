@@ -29,6 +29,7 @@ import weatherRoutes from './routes/weather.routes';
 import recommendationRoutes from './routes/recommendation.routes';
 import adminRoutes from './routes/admin.routes';
 import marketRoutes from './routes/market.routes';
+import notificationRoutes from './routes/notification.routes';
 import { startProvenanceListener } from './services/provenanceListener';
 import { startPriceSnapshotJob } from './jobs/priceSnapshot.job';
 import { eventLifecycleService } from './services/eventLifecycle.service';
@@ -181,6 +182,7 @@ app.use('/api/v1/weather', weatherRoutes);
 app.use('/api/v1/admin', adminRoutes);
 app.use('/api/v1/recommendations', recommendationRoutes);
 app.use('/api/v1/market', marketRoutes);
+app.use('/api/v1/notifications', notificationRoutes);
 
 // 404 handler
 app.use((req, res) => {

@@ -4,8 +4,17 @@ import { AppError } from '../middleware/errorHandler';
 import { AuthRequest } from '../middleware/auth';
 import { blockchainService } from '../services/blockchain.service';
 import { processSuccessfulPayment } from './payment.controller';
+import { appendImmutableLedgerEntry } from './supplyChain.controller';
 
 import Stripe from 'stripe';
+
+function getFarmAddress(farm: any): string {
+  if (!farm) return 'Origin Farm';
+  const loc = farm.location;
+  if (loc && typeof loc === 'object' && loc.address) return String(loc.address);
+  if (typeof loc === 'string' && loc.trim()) return loc.trim();
+  return farm.name || 'Origin Farm';
+}
 
 let stripe: Stripe | undefined;
 if (process.env.STRIPE_SECRET_KEY) {
@@ -124,16 +133,18 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
     // Create Stripe Checkout session
     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
     
-    // We only create real sessions if Stripe is configured
-    if (!process.env.STRIPE_SECRET_KEY || !stripe) {
-      throw new AppError('Payment gateway (Stripe) is not configured on the server.', 503);
-    }
-
+    // Allow simulated instant checkout if MOCK_PAYMENT=true or placeholder/missing key in demo mode
     const isPlaceholderKey = 
+      !process.env.STRIPE_SECRET_KEY ||
+      !stripe ||
       process.env.STRIPE_SECRET_KEY === 'sk_test_123' ||
       process.env.STRIPE_SECRET_KEY.startsWith('sk_test_123') ||
       process.env.MOCK_PAYMENT === 'true' ||
       process.env.STRIPE_SECRET_KEY.length < 30;
+
+    if ((!process.env.STRIPE_SECRET_KEY || !stripe) && process.env.MOCK_PAYMENT !== 'true') {
+      throw new AppError('Payment gateway (Stripe) is not configured on the server.', 503);
+    }
 
     const mockSessionId = `cs_mock_${order.id}`;
 
@@ -256,6 +267,8 @@ export const getMyOrders = async (req: AuthRequest, res: Response) => {
                           select: {
                             firstName: true,
                             lastName: true,
+                            phone: true,
+                            email: true,
                           }
                         }
                       }
@@ -266,33 +279,70 @@ export const getMyOrders = async (req: AuthRequest, res: Response) => {
             }
           }
         },
-        shipment: true,
+        shipment: {
+          include: {
+            distributor: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                phone: true,
+                email: true,
+              }
+            }
+          }
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
 
-    const formattedOrders = orders.map(order => ({
-      id: order.id,
-      status: order.status,
-      totalPrice: order.totalPrice,
-      shippingAddress: order.shippingAddress,
-      createdAt: order.createdAt,
-      items: order.items.map(item => ({
-        productId: item.productId,
-        name: item.product?.name || 'Unknown Product',
-        quantity: item.quantity,
-        price: item.price,
-        farmName: item.product?.crop?.farm?.user ? `${item.product.crop.farm.user.firstName} ${item.product.crop.farm.user.lastName}'s Farm` : 'Unknown Farm',
-        image: item.product?.imageUrl || item.product?.crop?.imageUrl || getEmojiForCrop(item.product?.crop?.type || 'OTHER'),
-        imageUrl: item.product?.imageUrl || item.product?.crop?.imageUrl || null,
-        cropType: item.product?.crop?.type || 'OTHER',
-      })),
-      shipment: order.shipment ? {
-        status: order.shipment.status,
-        currentLocation: order.shipment.currentLocation,
-        estimatedDelivery: order.shipment.estimatedDelivery,
-      } : null,
-    }));
+    const formattedOrders = orders.map(order => {
+      const originFarm = order.items[0]?.product?.crop?.farm;
+      const originFarmer = originFarm?.user;
+      return {
+        id: order.id,
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        totalPrice: order.totalPrice,
+        shippingAddress: order.shippingAddress,
+        createdAt: order.createdAt,
+        updatedAt: order.updatedAt,
+        origin: originFarm ? {
+          farmName: originFarm.name,
+          address: getFarmAddress(originFarm),
+          farmerName: originFarmer ? `${originFarmer.firstName} ${originFarmer.lastName}` : 'Farmer',
+          farmerPhone: originFarmer?.phone || null,
+        } : null,
+        items: order.items.map(item => ({
+          productId: item.productId,
+          cropId: item.product?.cropId || null,
+          name: item.product?.name || 'Unknown Product',
+          quantity: item.quantity,
+          price: item.price,
+          farmName: item.product?.crop?.farm?.name || (item.product?.crop?.farm?.user ? `${item.product.crop.farm.user.firstName} ${item.product.crop.farm.user.lastName}'s Farm` : 'Unknown Farm'),
+          farmAddress: getFarmAddress(item.product?.crop?.farm),
+          farmerName: item.product?.crop?.farm?.user ? `${item.product.crop.farm.user.firstName} ${item.product.crop.farm.user.lastName}` : 'Farmer',
+          farmerPhone: item.product?.crop?.farm?.user?.phone || null,
+          image: item.product?.imageUrl || item.product?.crop?.imageUrl || getEmojiForCrop(item.product?.crop?.type || 'OTHER'),
+          imageUrl: item.product?.imageUrl || item.product?.crop?.imageUrl || null,
+          cropType: item.product?.crop?.type || 'OTHER',
+        })),
+        shipment: order.shipment ? {
+          id: order.shipment.id,
+          status: order.shipment.status,
+          currentLocation: order.shipment.currentLocation,
+          estimatedDelivery: order.shipment.estimatedDelivery,
+          actualDelivery: order.shipment.actualDelivery,
+          updatedAt: order.shipment.updatedAt,
+          distributor: order.shipment.distributor ? {
+            id: order.shipment.distributor.id,
+            name: `${order.shipment.distributor.firstName} ${order.shipment.distributor.lastName}`,
+            phone: order.shipment.distributor.phone || null,
+            email: order.shipment.distributor.email || null,
+          } : null,
+        } : null,
+      };
+    });
 
     res.json({
       success: true,
@@ -345,7 +395,11 @@ export const getFarmerOrders = async (req: AuthRequest, res: Response) => {
           include: {
             product: {
               include: {
-                crop: true,
+                crop: {
+                  include: {
+                    farm: true,
+                  }
+                },
               }
             }
           }
@@ -354,9 +408,23 @@ export const getFarmerOrders = async (req: AuthRequest, res: Response) => {
           select: {
             firstName: true,
             lastName: true,
+            phone: true,
+            email: true,
           }
         },
-        shipment: true,
+        shipment: {
+          include: {
+            distributor: {
+              select: {
+                id: true,
+                firstName: true,
+                lastName: true,
+                phone: true,
+                email: true,
+              }
+            }
+          }
+        },
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -364,20 +432,39 @@ export const getFarmerOrders = async (req: AuthRequest, res: Response) => {
     const formattedOrders = orders.map(order => ({
       id: order.id,
       status: order.status,
+      paymentStatus: order.paymentStatus,
       totalPrice: order.totalPrice,
+      shippingAddress: order.shippingAddress,
       createdAt: order.createdAt,
+      updatedAt: order.updatedAt,
       consumerName: `${order.consumer.firstName} ${order.consumer.lastName}`,
+      consumerPhone: order.consumer.phone || null,
+      consumerEmail: order.consumer.email || null,
       items: order.items
         .filter(item => productIds.includes(item.productId))
         .map(item => ({
+          productId: item.productId,
+          cropId: item.product.cropId,
           name: item.product.name,
           quantity: item.quantity,
           price: item.price,
+          imageUrl: item.product.imageUrl || item.product.crop?.imageUrl || null,
+          cropType: item.product.crop?.type || 'OTHER',
+          farmAddress: getFarmAddress(item.product.crop?.farm),
         })),
       shipment: order.shipment ? {
         id: order.shipment.id,
         status: order.shipment.status,
         currentLocation: order.shipment.currentLocation,
+        estimatedDelivery: order.shipment.estimatedDelivery,
+        actualDelivery: order.shipment.actualDelivery,
+        updatedAt: order.shipment.updatedAt,
+        distributor: order.shipment.distributor ? {
+          id: order.shipment.distributor.id,
+          name: `${order.shipment.distributor.firstName} ${order.shipment.distributor.lastName}`,
+          phone: order.shipment.distributor.phone || null,
+          email: order.shipment.distributor.email || null,
+        } : null,
       } : null,
     }));
 
@@ -491,11 +578,15 @@ export const getOrderById = async (req: AuthRequest, res: Response) => {
 export const updateOrderStatus = async (req: AuthRequest, res: Response) => {
   try {
     const orderId = req.params.orderId || req.body.orderId;
-    const { status, version } = req.body;
+    const rawStatus = req.body.status;
+    const { version } = req.body;
 
-    if (!orderId || !status) {
+    if (!orderId || !rawStatus) {
       throw new AppError('Order ID and status are required', 400);
     }
+
+    // Backwards-compatible alias: old Farmer dashboard sent 'ASSIGNED' when packing for distributor
+    const status = (req.user!.role === 'FARMER' && rawStatus === 'ASSIGNED') ? 'PROCESSING' : rawStatus;
 
     // P0 Security: Never permit manual transition to PAID or DELIVERED via this endpoint
     if (status === 'PAID') {
@@ -507,7 +598,20 @@ export const updateOrderStatus = async (req: AuthRequest, res: Response) => {
 
     const existingOrder = await prisma.order.findUnique({
       where: { id: orderId },
-      include: { items: true }
+      include: {
+        items: {
+          include: {
+            product: {
+              include: {
+                crop: {
+                  include: { farm: true }
+                }
+              }
+            }
+          }
+        },
+        shipment: true,
+      }
     });
 
     if (!existingOrder) {
@@ -601,7 +705,33 @@ export const updateOrderStatus = async (req: AuthRequest, res: Response) => {
       }
 
       // Synchronize shipment status safely within the same database transaction
-      if (status === 'CANCELLED') {
+      if (status === 'PROCESSING') {
+        const originFarm = existingOrder.items[0]?.product?.crop?.farm;
+        const pickupAddr = getFarmAddress(originFarm);
+        const estimatedDelivery = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
+        const existingShip = await tx.shipment.findUnique({ where: { orderId } });
+
+        if (!existingShip) {
+          await tx.shipment.create({
+            data: {
+              orderId,
+              status: 'ASSIGNED',
+              currentLocation: pickupAddr,
+              estimatedDelivery,
+            }
+          });
+        } else if (existingShip.status === 'PENDING_FARMER') {
+          await tx.shipment.update({
+            where: { id: existingShip.id },
+            data: {
+              status: 'ASSIGNED',
+              currentLocation: existingShip.currentLocation || pickupAddr,
+              estimatedDelivery: existingShip.estimatedDelivery || estimatedDelivery,
+              version: { increment: 1 },
+            }
+          });
+        }
+      } else if (status === 'CANCELLED') {
         await tx.shipment.updateMany({
           where: { orderId, status: { notIn: ['DELIVERED', 'CANCELLED'] } },
           data: { status: 'CANCELLED', version: { increment: 1 } }
@@ -609,13 +739,49 @@ export const updateOrderStatus = async (req: AuthRequest, res: Response) => {
       }
 
       return tx.order.findUnique({
-        where: { id: orderId }
+        where: { id: orderId },
+        include: {
+          shipment: {
+            include: {
+              distributor: {
+                select: { id: true, firstName: true, lastName: true, phone: true, email: true }
+              }
+            }
+          }
+        }
       });
     });
 
+    // Record immutable ledger entry when farmer packs & dispatches order for pickup
+    if (status === 'PROCESSING' && existingOrder.items?.length) {
+      const originFarm = existingOrder.items[0]?.product?.crop?.farm;
+      const pickupAddr = getFarmAddress(originFarm);
+      for (const item of existingOrder.items) {
+        appendImmutableLedgerEntry({
+          cropId: item.product?.cropId || null,
+          productId: item.productId,
+          farmerId: originFarm?.userId || req.user!.id,
+          actorId: req.user!.id,
+          eventType: 'PACKAGED',
+          location: pickupAddr,
+          description: `Packed ${item.quantity}kg ${item.product?.name || 'produce'} for Order #${orderId.slice(-6).toUpperCase()}. Ready for distributor pickup.`,
+          snapshot: {
+            orderId,
+            quantity: item.quantity,
+            pickupAddress: pickupAddr,
+            shippingAddress: existingOrder.shippingAddress,
+          },
+        }).catch((err) => {
+          console.warn('[OrderController] Immutable PACKAGED ledger note:', err?.message || err);
+        });
+      }
+    }
+
     res.json({
       success: true,
-      message: 'Order status updated',
+      message: status === 'PROCESSING'
+        ? 'Order packed and listed for distributor pickup'
+        : 'Order status updated',
       data: order,
     });
   } catch (error) {

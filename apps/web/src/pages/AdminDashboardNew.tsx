@@ -36,12 +36,19 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     loadDashboardData();
+    const interval = setInterval(() => loadDashboardData(true), 15000);
+    const onFocus = () => loadDashboardData(true);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
   }, []);
 
-  const loadDashboardData = async () => {
+  const loadDashboardData = async (silent = false) => {
     try {
-      setLoading(true);
-      setError(null);
+      if (!silent) setLoading(true);
+      if (!silent) setError(null);
       const res = await api.get('/admin/stats');
       if (res.data && res.data.success) {
         const payload = res.data.data;
@@ -51,14 +58,16 @@ export default function AdminDashboard() {
         setPredictionDataSources(payload.predictionDataSources);
         setTopProducts(payload.topProducts);
         setRecentActivity(payload.recentTransactions);
-      } else {
+      } else if (!silent) {
         throw new Error(res.data?.message || 'Failed to load dashboard stats');
       }
     } catch (err: any) {
-      console.error('Failed to load admin dashboard data:', err);
-      setError(err.message || 'Failed to load admin stats. Please verify the backend server.');
+      if (!silent) {
+        console.error('Failed to load admin dashboard data:', err);
+        setError(err.message || 'Failed to load admin stats. Please verify the backend server.');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
