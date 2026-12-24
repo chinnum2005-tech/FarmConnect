@@ -46,7 +46,24 @@ export default function Verify() {
     }
   }, [id]);
 
-  const executeVerification = async (identifier: string) => {
+  const normalizeIdentifier = (raw: string): string => {
+    const trimmed = raw.trim();
+    try {
+      if (/^https?:\/\//i.test(trimmed)) {
+        const url = new URL(trimmed);
+        const match = url.pathname.match(/\/(?:trace|verify)\/([^/?#]+)/i);
+        if (match?.[1]) return decodeURIComponent(match[1]);
+        const segments = url.pathname.split('/').filter(Boolean);
+        if (segments.length > 0) return decodeURIComponent(segments[segments.length - 1]);
+      }
+    } catch {
+      // Fallback to raw trimmed string
+    }
+    return trimmed;
+  };
+
+  const executeVerification = async (rawIdentifier: string) => {
+    const identifier = normalizeIdentifier(rawIdentifier);
     setError('');
     setLoading(true);
     setOnChainLoading(true);
@@ -54,6 +71,7 @@ export default function Verify() {
     setOnChainResult(null);
 
     let foundDb = false;
+    let foundOnChain = false;
 
     // 1. Fetch Database Traceability Record
     try {
@@ -74,6 +92,7 @@ export default function Verify() {
       const onChainResponse = await verifyService.verifyOnChain(identifier);
       if (onChainResponse?.success && onChainResponse.data) {
         setOnChainResult(onChainResponse.data);
+        foundOnChain = onChainResponse.data.status !== 'NOT_FOUND';
       } else {
         setOnChainResult({
           status: 'UNAVAILABLE',
@@ -93,7 +112,7 @@ export default function Verify() {
       setOnChainLoading(false);
     }
 
-    if (!foundDb && !onChainResult) {
+    if (!foundDb && !foundOnChain) {
       setError('No product, crop, or on-chain batch record found for this identifier.');
     }
   };
@@ -102,6 +121,19 @@ export default function Verify() {
     e.preventDefault();
     if (!qrCode.trim()) return;
     executeVerification(qrCode.trim());
+  };
+
+  const formatLocation = (loc: any): string => {
+    if (!loc) return 'Verified Agricultural Region';
+    if (typeof loc === 'string') return loc;
+    if (typeof loc === 'object') {
+      if (loc.address) return String(loc.address);
+      if (loc.lat !== undefined && loc.lng !== undefined) {
+        return `${Number(loc.lat).toFixed(4)}, ${Number(loc.lng).toFixed(4)}`;
+      }
+      return JSON.stringify(loc);
+    }
+    return String(loc);
   };
 
   const getEventIcon = (eventType: string) => {
@@ -514,7 +546,7 @@ export default function Verify() {
                         <p className="text-sm text-gray-500">Farm Location</p>
                         <div className="flex items-center space-x-2 text-gray-900">
                           <MapPin className="h-4 w-4 text-gray-400" />
-                          <span className="font-semibold">{dbResult.farm?.location || 'Verified Agricultural Region'}</span>
+                          <span className="font-semibold">{formatLocation(dbResult.farm?.location)}</span>
                         </div>
                       </div>
                     </div>

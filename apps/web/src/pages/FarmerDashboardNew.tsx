@@ -331,8 +331,8 @@ export default function FarmerDashboard() {
   };
 
   const handleGenerateQR = async (cropId: string) => {
+    const targetCrop = crops.find(c => c.id === cropId);
     try {
-      const targetCrop = crops.find(c => c.id === cropId);
       const response = await verifyService.generateQRCode(cropId);
       const qrPayload = response?.data || response;
       setSelectedCrop({
@@ -343,8 +343,17 @@ export default function FarmerDashboard() {
       });
       setShowQRModal(true);
     } catch (error) {
-      console.error('Failed to generate QR:', error);
-      toast.error('Failed to generate QR code');
+      console.error('Failed to persist QR via backend, showing client-side QR:', error);
+      toast.info('Showing live QR code (backend sync unavailable right now).');
+      setSelectedCrop({
+        ...targetCrop,
+        id: cropId,
+        cropId,
+        name: targetCrop?.name || 'Cultivation Batch',
+        canonicalIdentifier: targetCrop?.qrCode || `FARMCONNECT-${cropId}`,
+        traceUrl: `${window.location.origin}/trace/${cropId}`,
+      });
+      setShowQRModal(true);
     }
   };
 

@@ -9,30 +9,33 @@ import { hashEvidence, toBatchIdBytes32 } from '../services/evidenceHasher';
 // Verify product by QR code (public endpoint)
 export const verifyProduct = async (req: any, res: Response) => {
   try {
-    const { qrCode } = req.params;
+    const rawQrCode = decodeURIComponent(String(req.params.qrCode || '')).trim();
+    const strippedId = rawQrCode.replace(/^FARMCONNECT-/i, '').replace(/^PROD-/i, '');
 
-    const isObjectId = /^[0-9a-fA-F]{24}$/.test(qrCode);
+    const isObjectId = /^[0-9a-fA-F]{24}$/.test(rawQrCode);
+    const isStrippedObjectId = /^[0-9a-fA-F]{24}$/.test(strippedId);
+    const lookupObjectId = isObjectId ? rawQrCode : (isStrippedObjectId ? strippedId : null);
     
     // 1. First, try to find a Product directly
     let product = null;
     let crop = null;
 
-    if (isObjectId) {
+    if (lookupObjectId) {
       product = await prisma.product.findUnique({
-        where: { id: qrCode },
+        where: { id: lookupObjectId },
         include: { crop: true }
       });
     }
 
-    // 2. If no product found, look for Crop by id or qrCode
+    // 2. If no product found, look for Crop by id or qrCode (raw or canonical)
     if (product) {
       crop = product.crop;
     } else {
       crop = await prisma.crop.findFirst({
         where: {
           OR: [
-            { qrCode },
-            ...(isObjectId ? [{ id: qrCode }] : [])
+            { qrCode: rawQrCode },
+            ...(lookupObjectId ? [{ id: lookupObjectId }, { qrCode: `FARMCONNECT-${lookupObjectId}` }] : [])
           ]
         },
       });
@@ -197,20 +200,23 @@ export const generateQRCode = async (req: any, res: Response) => {
  */
 export const verifyOnChainProduce = async (req: any, res: Response) => {
   try {
-    const { identifier } = req.params;
-    if (!identifier) {
+    const rawIdentifier = decodeURIComponent(String(req.params.identifier || '')).trim();
+    if (!rawIdentifier) {
       throw new AppError('Batch or produce identifier is required', 400);
     }
-
-    const isObjectId = /^[0-9a-fA-F]{24}$/.test(identifier);
+    const strippedId = rawIdentifier.replace(/^FARMCONNECT-/i, '').replace(/^PROD-/i, '');
+    const isObjectId = /^[0-9a-fA-F]{24}$/.test(rawIdentifier);
+    const isStrippedObjectId = /^[0-9a-fA-F]{24}$/.test(strippedId);
+    const lookupObjectId = isObjectId ? rawIdentifier : (isStrippedObjectId ? strippedId : null);
+    const identifier = rawIdentifier;
 
     // 1. Locate product or crop
     let product: any = null;
     let crop: any = null;
 
-    if (isObjectId) {
+    if (lookupObjectId) {
       product = await prisma.product.findUnique({
-        where: { id: identifier },
+        where: { id: lookupObjectId },
         include: { crop: { include: { farm: true } } },
       });
     }
@@ -221,8 +227,8 @@ export const verifyOnChainProduce = async (req: any, res: Response) => {
       crop = await prisma.crop.findFirst({
         where: {
           OR: [
-            { qrCode: identifier },
-            ...(isObjectId ? [{ id: identifier }] : []),
+            { qrCode: rawIdentifier },
+            ...(lookupObjectId ? [{ id: lookupObjectId }, { qrCode: `FARMCONNECT-${lookupObjectId}` }] : []),
           ],
         },
         include: { farm: true },

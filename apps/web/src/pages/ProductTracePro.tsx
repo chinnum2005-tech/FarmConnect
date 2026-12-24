@@ -8,6 +8,7 @@ import {
   Store, MessageCircle, Camera, LogOut, Download
 } from 'lucide-react';
 import jsPDF from 'jspdf';
+import { QRCodeSVG } from 'qrcode.react';
 import MacDock, { DockItem } from '../components/ui/MacDock';
 import { verifyService, supplyChainService } from '../services';
 import SupplyChainMap from '../components/SupplyChainMap';
@@ -624,7 +625,7 @@ export default function ProductTracePro() {
           animate={{ opacity: 1, y: 0 }}
           className="bg-gradient-to-r from-green-600 via-emerald-600 to-teal-600 rounded-3xl p-8 text-white shadow-2xl mb-8"
         >
-          <div className="flex justify-between items-start">
+          <div className="flex flex-col md:flex-row justify-between items-start">
             <div className="flex-1">
               <div className="flex items-center gap-3 mb-4">
                 <Leaf className="w-8 h-8" />
@@ -657,18 +658,23 @@ export default function ProductTracePro() {
               </div>
             </div>
 
-            <div className="ml-6 flex-shrink-0 hidden md:flex items-center gap-4">
-              <div className="w-44 h-44 rounded-2xl overflow-hidden border-2 border-white/30 shadow-xl bg-white/10">
+            <div className="mt-6 md:mt-0 md:ml-6 flex-shrink-0 flex flex-wrap items-center gap-4">
+              <div className="w-36 h-36 md:w-44 md:h-44 rounded-2xl overflow-hidden border-2 border-white/30 shadow-xl bg-white/10">
                 <img
                   src={getProductImageUrl({ name: productInfo.name, cropType: productInfo.type, imageUrl: productInfo.imageUrl })}
                   alt={productInfo.name}
                   className="w-full h-full object-cover"
                 />
               </div>
-              <div className="bg-white/20 backdrop-blur-sm rounded-2xl p-5 text-center max-w-[170px]">
-                <QrCode className="w-24 h-24 mx-auto mb-2" />
-                <div className="text-xs font-mono opacity-80 break-all">
-                  {productInfo.qrCode}
+              <div className="bg-white rounded-2xl p-3 text-center shadow-xl max-w-[170px]">
+                <QRCodeSVG
+                  value={`${window.location.origin}/trace/${productId || ''}`}
+                  size={120}
+                  level="H"
+                  includeMargin={true}
+                />
+                <div className="text-[10px] font-mono text-gray-700 mt-1 break-all">
+                  {productInfo.qrCode || `FARMCONNECT-${productId}`}
                 </div>
               </div>
             </div>
